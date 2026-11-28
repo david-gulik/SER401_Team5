@@ -126,6 +126,16 @@ names, so downloading the same autograder again on a later day does not add a co
 Files saved as `<stem>_<sha8>.zip` by earlier versions are left as they are. The
 manifest records whichever name the file was stored under.
 
+Because one folder holds the autograders of every module, the manifests are what tie a
+file to its module: each autograder entry has the Gradescope assignment name as its label
+and the matching Canvas assignment as its `source_id`. `autograders_for_module(workspace,
+key, module)` in `GAVEL.app.workspace.autograders` reads the manifests of every offering of
+the course and returns the stored zips for one module, each once. The Stability Check page
+uses it to list only the picked assignment's autograders, plus any folder placed by hand
+under `autograders/<course>/m<N>/`. When no zip can be tied to the module (an older
+download with no manifest entry, or a zip copied in by hand), it lists all of the course's
+autograders and says so.
+
 ## 6. Reading a course folder from code
 
 ```python
