@@ -5,6 +5,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import seaborn as sns
+from PyQt6.QtWidgets import QSizePolicy
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
 
@@ -124,13 +125,21 @@ def compare_evaluations(
 
 class MatplotlibWidget(FigureCanvas):
     def __init__(self) -> None:
-        self.figure = Figure(figsize=(14,10),
-                             constrained_layout=True)
+        self.figure = Figure()
 
         super().__init__(self.figure)
 
+        self.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Expanding,
+        )
+
+        self.updateGeometry()
+
     def get_axis(self):
         self.figure.clear()
+
+
         return self.figure.add_subplot(111)
 
 
@@ -165,6 +174,7 @@ def plot_scatter_comparison(
     df: pd.DataFrame,
     reference_name: str,
     candidate_name: str,
+    agreement_threshold: float = 1.0,
 ) -> None:
     ref_col = f"{reference_name}_total"
     cand_col = f"{candidate_name}_total"
@@ -188,11 +198,11 @@ def plot_scatter_comparison(
 
     ax.fill_between(
         x,
-        x - 1,
-        x + 1,
+        x - agreement_threshold,
+        x + agreement_threshold,
         alpha=0.15,
         color="green",
-        label="±1 point",
+        label=f"±{agreement_threshold} point(s)",
     )
 
     ax.plot(
@@ -233,21 +243,24 @@ def plot_scatter_comparison(
         )
         annotation.set_picker(5)
 
-    ax.figure.colorbar(
-        scatter,
-        ax=ax,
-        label="Score Difference",
-    )
+    # ax.figure.colorbar(
+    #     scatter,
+    #     ax=ax,
+    #     label="Score Difference",
+    # )
 
     ax.set_xlabel(f"{reference_name} Score")
     ax.set_ylabel(f"{candidate_name} Score")
     ax.set_title("Autograder Comparison")
     ax.legend()
 
+    ax.figure.tight_layout()
+
 
 def plot_difference_histogram(
     ax,
     df: pd.DataFrame,
+    agreement_threshold: float = 1.0,
 ) -> None:
     counts, bins, patches = ax.hist(
         df["difference"],
@@ -278,8 +291,8 @@ def plot_difference_histogram(
     )
 
     ax.axvspan(
-        -1,
-        1,
+        -agreement_threshold,
+        agreement_threshold,
         alpha=0.15,
         color="green",
         label="Acceptable Range",
@@ -298,14 +311,17 @@ def plot_difference_histogram(
         linestyle="--",
     )
 
-    within_one = (np.abs(df["difference"]) <= 1).mean() * 100
+    within_threshold = (
+                               np.abs(df["difference"]) <= agreement_threshold
+                       ).mean() * 100
 
     ax.set_xlabel("Score Difference")
     ax.set_ylabel("Count")
 
-    ax.set_title(f"Distribution of Grading Differences\n{within_one:.1f}% within ±1 point")
+    ax.set_title(f"Distribution of Grading Differences\n{within_threshold:.1f}% within ±{agreement_threshold} point(s)")
 
     ax.legend()
+    ax.figure.tight_layout()
 
 
 def plot_bland_altman(
@@ -468,15 +484,28 @@ def plot_bland_altman(
     )
 
     ax.legend()
+    ax.figure.tight_layout()
 
 
 def plot_criterion_heatmap(
     ax,
     df: pd.DataFrame,
 ) -> None:
-    delta_columns = [col for col in df.columns if col.endswith("_delta")]
+    delta_columns = [
+        col
+        for col in df.columns
+        if col.endswith("_delta")
+    ]
+
 
     heatmap_df = df.set_index("submission")[delta_columns]
+
+    heatmap_df.columns = [
+        col.removesuffix("_delta")
+        for col in heatmap_df.columns
+    ]
+
+
 
     sns.heatmap(
         heatmap_df,
@@ -485,17 +514,25 @@ def plot_criterion_heatmap(
         center=0,
         fmt=".2f",
         cbar=False,
-        square=True,
+        square=False,
         linecolor="black",
         linewidth=0.5,
     )
 
-    ax.set_title("Per-Criterion Differences")
+    ax.set_xticks(
+        np.arange(len(heatmap_df.columns)) + 0.5
+    )
 
+    ax.set_xticklabels(
+        heatmap_df.columns,
+        rotation=70,
+        ha="center",
+        fontsize=6,
+    )
+
+    ax.set_title("Per-Criterion Differences")
     ax.set_xlabel("Criterion")
     ax.set_ylabel("Submission")
-
-
 
 
 def perturb_scores(
