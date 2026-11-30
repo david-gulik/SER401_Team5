@@ -94,7 +94,18 @@ class StabilityCheckTab(ScrollableTab):
         self.autograder_list.setProperty("role", "picker_list")
         self.autograder_list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.autograder_list.currentRowChanged.connect(self._on_autograder_picked)
-        for widget in (self.autograder_placeholder, self.autograder_filter, self.autograder_list):
+        self.autograder_note = QLabel(
+            "Could not tell which of the course's autograders are for this assignment, "
+            "so all of them are listed."
+        )
+        self.autograder_note.setProperty("role", "text_muted")
+        self.autograder_note.setWordWrap(True)
+        for widget in (
+            self.autograder_placeholder,
+            self.autograder_filter,
+            self.autograder_list,
+            self.autograder_note,
+        ):
             picker_layout.addWidget(widget)
 
         self.runs_spin = QSpinBox()
@@ -315,6 +326,7 @@ class StabilityCheckTab(ScrollableTab):
         for widget in (self.autograder_filter, self.autograder_list):
             widget.setVisible(not placeholder)
             widget.setEnabled(state.phase is not Phase.RUNNING)
+        self.autograder_note.setVisible(not placeholder and state.autograders_unmatched)
 
         names = [option.name for option in state.autograders]
         if names != self._listed_autograders:

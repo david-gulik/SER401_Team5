@@ -62,6 +62,9 @@ class StabilityUiState:
     module: ModuleOption | None = None
     autograders: tuple[AutograderOption, ...] = ()
     autograder: AutograderOption | None = None
+    # True when none of the course's autograders could be tied to the selected
+    # assignment's module, so all of them are listed.
+    autograders_unmatched: bool = False
     # Earlier checks of the selected assignment with the selected autograder, newest first.
     previous: tuple[ReportSummary, ...] = ()
     runs: int = DEFAULT_RUNS
@@ -159,6 +162,7 @@ class StabilityCheckViewModel(QObject):
             module=None,
             autograders=(),
             autograder=None,
+            autograders_unmatched=False,
             previous=(),
             phase=Phase.SET_UP,
             progress=None,
@@ -172,17 +176,23 @@ class StabilityCheckViewModel(QObject):
         module = next((m for m in self._state.modules if m.module_number == module_number), None)
         autograders: tuple[AutograderOption, ...] = ()
         autograder: AutograderOption | None = None
+        unmatched = False
         previous: tuple[ReportSummary, ...] = ()
         if module is not None and self._state.course is not None:
             key = self._state.course.key
-            autograders = list_autograders(self._workspace, key, module.module_number)
+            listing = list_autograders(self._workspace, key, module.module_number)
+            autograders, unmatched = listing.options, listing.unmatched
             # The autograder of the latest check is the likely pick, so it starts selected.
             latest = self._store.latest_autograder(key.folder_name, module.module_number)
             autograder = next((a for a in autograders if a.name == latest), None)
             if autograder is not None:
                 previous = self._store.list(key.folder_name, module.module_number, autograder.name)
         self._update(
-            module=module, autograders=autograders, autograder=autograder, previous=previous
+            module=module,
+            autograders=autograders,
+            autograder=autograder,
+            autograders_unmatched=unmatched,
+            previous=previous,
         )
 
     def select_autograder(self, name: str | None) -> None:
