@@ -850,3 +850,83 @@ class TestPartialFailures:
             .courses
         )
         assert course.status is AnonymizationStatus.OUT_OF_DATE
+
+
+def write_export_zip(course_dir: Path, module: str = "m1") -> Path:
+    zip_path = course_dir / "original" / "gradescope_submissions" / module / "submissions.zip"
+    zip_path.parent.mkdir(parents=True, exist_ok=True)
+    zip_path.write_bytes(b"the export Gradescope served")
+    return zip_path
+
+
+class TestRecordsSubmissionExports:
+    ZIP = "original/gradescope_submissions/m1/submissions.zip"
+
+    @pytest.fixture
+    def course_dir(self, tmp_path: Path) -> Path:
+        course_dir = tmp_path / "courses" / "ser222_26f_11111"
+        write_consent_form(course_dir)
+        write_roster(course_dir)
+        write_gradescope_submissions(course_dir)
+        write_export_zip(course_dir)
+        return course_dir
+
+    def recorded(self, course_dir: Path) -> dict[str, str]:
+        anonymization = load_manifest(course_dir / "manifest.json").anonymization
+        return {s.path: s.sha256 for s in anonymization.sources}
+
+    def module(self, course_dir: Path, path: str = "gradescope_submissions/m1/"):
+        (course,) = (
+            ListWorkspaceCoursesUseCase()
+            .execute(ListWorkspaceCoursesRequest(course_dir.parents[1]))
+            .courses
+        )
+        return course.file(path)
+
+    def test_the_hash_of_each_modules_export_zip_is_recorded(self, use_case, course_dir: Path):
+        use_case.execute(AnonymizeCourseDatasetRequest(snapshot_dir=course_dir, seed=42))
+
+        assert self.recorded(course_dir)[self.ZIP] == sha256_of(course_dir / self.ZIP)
+        assert self.module(course_dir).anonymized_from_sha256 == sha256_of(course_dir / self.ZIP)
+
+    def test_a_module_whose_submission_failed_is_not_recorded(self, course_dir: Path):
+        use_case = make_use_case(anonymize_gradescope_use_case=WritesThenFails())
+
+        use_case.execute(AnonymizeCourseDatasetRequest(snapshot_dir=course_dir, seed=42))
+
+        assert self.ZIP not in self.recorded(course_dir)
+        assert "original/roster.csv" in self.recorded(course_dir)
+
+    def test_a_module_whose_metadata_cannot_be_read_is_not_recorded(
+        self, use_case, course_dir: Path
+    ):
+        gradescope_metadata(course_dir).write_text("submission_1: [unclosed\n", encoding="utf-8")
+
+        use_case.execute(AnonymizeCourseDatasetRequest(snapshot_dir=course_dir, seed=42))
+
+        assert self.ZIP not in self.recorded(course_dir)
+
+    def test_a_module_nobody_consented_in_still_gets_its_folder(self, use_case, course_dir: Path):
+        # Its only submission belongs to a student the consent form does not list.
+        other = course_dir / "original" / "gradescope_submissions" / "m2"
+        export = other / "extracted" / "assignment_456_export"
+        (export / "submission_9").mkdir(parents=True)
+        (export / "submission_metadata.yml").write_text(
+            "submission_9:\n"
+            "  :submitters:\n"
+            '    - :sid: "1111111111"\n'
+            '      :email: "nobody@example.com"\n'
+            '      :name: "Nobody Listed"\n'
+            "  :created_at: 2026-10-07 12:00:00\n"
+            "  :results:\n"
+            "    tests: []\n",
+            encoding="utf-8",
+        )
+        write_export_zip(course_dir, "m2")
+
+        use_case.execute(AnonymizeCourseDatasetRequest(snapshot_dir=course_dir, seed=42))
+
+        anonymized = course_dir / "anonymized" / "gradescope_submissions" / "m2"
+        assert anonymized.is_dir()
+        assert not (anonymized / "submission_9").exists()
+        assert self.module(course_dir, "gradescope_submissions/m2/").anonymized_at is not None

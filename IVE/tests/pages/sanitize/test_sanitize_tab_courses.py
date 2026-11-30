@@ -10,15 +10,18 @@ from GAVEL.pages.sanitize.viewmodel import CourseFilter, SanitizeViewModel
 from tests.pages.sanitize.course_folders import (
     ANONYMIZED,
     CHANGED_AFTER,
+    anonymize_export,
     build_course,
     change_original,
     set_modified,
+    write_export,
 )
 
 NEW = "ser222_26f_11111"
 STALE = "ser316_26s_33333"
 BLOCKED = "ser334_26u_44444"
 RESAVED = "ser440_26f_55555"
+SUBMISSIONS = "ser450_26f_66666"
 SIDES = ("original/", "anonymized/")
 
 
@@ -137,6 +140,30 @@ class TestTree:
         assert child(anonymized, "roster.csv").toolTip(0).endswith("contents are unchanged.")
         assert child(anonymized, "roster.csv").text(4) == "●  Up to date"
         assert child(original, "gradebook.csv").toolTip(0) == "Modified 2026-09-20 09:00"
+
+    def test_each_module_of_submissions_is_one_row_on_both_sides(self, tab, vm, tmp_path):
+        course = build_course(tmp_path, SUBMISSIONS, anonymized_at=ANONYMIZED)
+        for module in (1, 2):
+            write_export(course, module)
+            anonymize_export(course, module)
+        write_export(course, 2, contents=b"export, with late submissions", when=CHANGED_AFTER)
+        write_export(course, 3, when=CHANGED_AFTER)
+        vm.reload()
+
+        original, anonymized = (child(course_item(tab, SUBMISSIONS), side) for side in SIDES)
+
+        assert dump(child(original, "gradescope_submissions/")) == [
+            "m1/ | ●  Up to date",
+            "m2/ | ●  Up to date",
+            "m3/ | ●  Up to date",
+        ]
+        assert child(anonymized, "gradescope_submissions/").text(4) == "●  Out of date"
+        assert dump(child(anonymized, "gradescope_submissions/")) == [
+            "m1/ | ●  Up to date",
+            "m2/ | ●  Out of date",
+            "m3/ | ○  Missing",
+        ]
+        assert anonymized.text(4) == "●  Out of date"
 
     def test_expanded_folders_stay_expanded_after_a_reload(self, tab, vm, tmp_path):
         course_item(tab, NEW).child(0).setExpanded(True)
