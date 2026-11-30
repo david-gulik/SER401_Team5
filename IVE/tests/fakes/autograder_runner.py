@@ -63,10 +63,17 @@ def completed(
     scores: Mapping[str, tuple[float, float]],
     duration_seconds: float = 1.0,
     output_tail: str = "",
+    numbers: Mapping[str, str] | None = None,
 ) -> AutograderRunOutcome:
-    """A completed run; ``scores`` maps test name to (score, max_score)."""
+    """A completed run; ``scores`` maps test name to (score, max_score).
+
+    ``numbers`` maps a test name to the number the autograder gives it; a test
+    left out has none.
+    """
     tests = tuple(
-        GradescopeTestScore(name=name, score=score, max_score=max_score)
+        GradescopeTestScore(
+            name=name, score=score, max_score=max_score, number=(numbers or {}).get(name)
+        )
         for name, (score, max_score) in scores.items()
     )
     return AutograderRunOutcome(

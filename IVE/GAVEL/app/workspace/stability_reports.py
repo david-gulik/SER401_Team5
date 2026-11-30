@@ -226,6 +226,7 @@ def report_from_json(text: str) -> StabilityReport:
 def _item_to_dict(item: ItemStability) -> dict:
     return {
         "name": item.name,
+        "number": item.number,
         "state": item.state.value,
         "runs_agreed": item.runs_agreed,
         "runs_total": item.runs_total,
@@ -256,6 +257,8 @@ def _item_to_dict(item: ItemStability) -> dict:
 def _item_from_dict(data: dict) -> ItemStability:
     return ItemStability(
         name=data["name"],
+        # Reports saved before tests carried a number do not have the field.
+        number=data.get("number"),
         state=StabilityState(data["state"]),
         runs_agreed=int(data["runs_agreed"]),
         runs_total=int(data["runs_total"]),

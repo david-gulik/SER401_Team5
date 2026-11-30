@@ -310,6 +310,30 @@ def test_executions_pass_the_timeout_and_run_in_parallel(tmp_path):
     assert sorted(c.submission_dir.name for c in runner.calls) == ["anon_1", "anon_2", "anon_3"]
 
 
+def test_a_test_carries_the_number_the_autograder_gave_it(tmp_path):
+    numbers = {"Adds two numbers": "5.1"}
+    runner = FakeAutograderRunner(default=completed(FULL, numbers=numbers))
+
+    report = CheckStabilityUseCase(runner).execute(_request(tmp_path, runs=2, mapping=MAPPING))
+
+    assert _test(report, "Adds two numbers").number == "5.1"
+    assert _test(report, "Adds two numbers").label == "5.1 Adds two numbers"
+    assert _test(report, "Prints the total").number is None
+    assert [c.number for c in report.criteria] == [None, None]
+
+
+def test_tests_that_share_a_number_are_still_told_apart_by_name(tmp_path):
+    numbers = {"Adds two numbers": "11.6", "Prints the total": "11.6"}
+    runner = FakeAutograderRunner(default=completed(FULL, numbers=numbers))
+
+    report = CheckStabilityUseCase(runner).execute(_request(tmp_path, runs=2))
+
+    assert [(t.number, t.name) for t in report.tests] == [
+        ("11.6", "Adds two numbers"),
+        ("11.6", "Prints the total"),
+    ]
+
+
 def test_a_check_without_submissions_is_refused(tmp_path):
     with pytest.raises(NoSubmissionsError):
         CheckStabilityUseCase(FakeAutograderRunner()).execute(
