@@ -30,6 +30,10 @@ from GAVEL.app.usecases.list_workspace_courses import (
     ListWorkspaceCoursesRequest,
     ListWorkspaceCoursesUseCase,
 )
+from GAVEL.app.usecases.proxy_grade.submission_matching import (
+    gradebook_rows_by_login,
+    student_key,
+)
 from GAVEL.app.workspace.layout import CourseFolder, CourseKey
 from GAVEL.app.workspace.manifest import load_manifest
 from GAVEL.app.workspace.recording import record, sha256_of
@@ -379,6 +383,31 @@ class TestFullPipeline:
         cleaned = included_file.read_text(encoding="utf-8")
         assert "// remove me" not in cleaned
         assert "class Main" in cleaned
+
+    def test_anonymized_submitter_matches_their_gradebook_row_and_roster_entry(
+        self,
+        use_case,
+        tmp_path: Path,
+    ):
+        write_consent_form(tmp_path)
+        write_roster(tmp_path)
+        write_gradebook(tmp_path)
+        write_gradescope_submissions(tmp_path)
+
+        use_case.execute(AnonymizeCourseDatasetRequest(snapshot_dir=tmp_path, seed=42))
+
+        output_dir = tmp_path / "anonymized"
+        submissions = YamlGradescopeReader().read(
+            output_dir / "gradescope_submissions" / "m1" / "submission_metadata.yml"
+        )
+        gradebook = LegacyGradebookCSVReader().parse(output_dir / "gradebook.csv")
+        roster_students = CanvasRosterCSVReader().read(output_dir / "roster.csv")
+
+        assert len(submissions) == 1
+        login = student_key(submissions[0].submitter.email)
+
+        assert login in gradebook_rows_by_login(gradebook)
+        assert login == roster_students[0].asurite
 
     def test_rubric_is_anonymized_and_preserves_assessment_data(
         self,
