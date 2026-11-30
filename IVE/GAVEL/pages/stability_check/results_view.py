@@ -74,7 +74,7 @@ _SORT_LABELS = {
     Grouping.TEST: {
         SortOrder.WORST_FIRST: "Worst first",
         SortOrder.MOST_AFFECTED: "Most submissions affected",
-        SortOrder.NAME: "Test name",
+        SortOrder.NAME: "Test number",
     },
     Grouping.CRITERION: {
         SortOrder.WORST_FIRST: "Worst first",
@@ -388,7 +388,7 @@ class ResultsView(QWidget):
         for group in self._top_items():
             for index in range(group.childCount()):
                 item = group.child(index)
-                if item.data(0, _KIND) == "test" and item.text(0) == name:
+                if item.data(0, _KIND) == "test" and item.data(0, _PAYLOAD) == name:
                     item.setExpanded(True)
                     self.tree.setCurrentItem(item)
                     self.tree.scrollToItem(item)
@@ -497,21 +497,23 @@ class ResultsView(QWidget):
         return item
 
     def _sorted(self, items: tuple[ItemStability, ...]) -> list[ItemStability]:
+        """Tests by number, then name; a criterion has no number, so it goes by name."""
         order = self.sort_order
         if order is SortOrder.NAME:
-            return sorted(items, key=lambda t: t.name.lower())
+            return sorted(items, key=lambda t: t.order)
         if order is SortOrder.MOST_AFFECTED:
-            return sorted(items, key=lambda t: (-t.submissions_affected, t.agreement, t.name))
-        return sorted(items, key=lambda t: (t.agreement, -t.runs_broke, t.name))
+            return sorted(items, key=lambda t: (-t.submissions_affected, t.agreement, t.order))
+        return sorted(items, key=lambda t: (t.agreement, -t.runs_broke, t.order))
 
     def _add_item(self, group: QTreeWidgetItem, item: ItemStability, grouping: Grouping) -> None:
         affected = f"{item.submissions_affected} of {item.submissions_total}"
         if grouping is Grouping.CRITERION:
-            texts = [item.name, "", _points_seen(item), affected]
+            texts = [item.label, "", _points_seen(item), affected]
         else:
-            texts = [item.name, "", affected]
+            texts = [item.label, "", affected]
         row = QTreeWidgetItem(texts)
         row.setData(0, _KIND, "test" if grouping is Grouping.TEST else "criterion")
+        row.setData(0, _PAYLOAD, item.name)
         row.setForeground(0, self._brush(_DOT[item.state]))
         group.addChild(row)
         self.tree.setItemWidget(
@@ -528,7 +530,7 @@ class ResultsView(QWidget):
         if grouping is Grouping.CRITERION:
             self._add_built_from(row, item)
         for entry in item.affected:
-            self._add_submission(row, entry, item.name, grouping)
+            self._add_submission(row, entry, item, grouping)
 
     def _add_built_from(self, parent: QTreeWidgetItem, criterion: ItemStability) -> None:
         report = self._report
@@ -540,7 +542,12 @@ class ResultsView(QWidget):
         header.setData(0, _KIND, "note")
         parent.addChild(header)
         for prefix in criterion.built_from:
-            tests = [t for t in report.tests if t.name.startswith(prefix)] or None
+            tests = (
+                sorted(
+                    (t for t in report.tests if t.name.startswith(prefix)), key=lambda t: t.order
+                )
+                or None
+            )
             note = _tier_note(self._mapping, criterion.name, prefix)
             if tests is None:
                 row = QTreeWidgetItem([prefix, "", note, "not in this autograder's results"])
@@ -548,7 +555,7 @@ class ResultsView(QWidget):
                 header.addChild(row)
                 continue
             for test in tests:
-                row = QTreeWidgetItem([test.name, "", note, "In test view"])
+                row = QTreeWidgetItem([test.label, "", note, "In test view"])
                 row.setData(0, _KIND, "in-test-view")
                 row.setData(0, _PAYLOAD, test.name)
                 row.setForeground(0, self._brush(_DOT[test.state]))
@@ -571,7 +578,7 @@ class ResultsView(QWidget):
         self,
         parent: QTreeWidgetItem,
         entry: SubmissionItemStability,
-        item_name: str,
+        item: ItemStability,
         grouping: Grouping,
     ) -> None:
         texts = [entry.submission, "", _results_seen(entry)]
@@ -582,8 +589,8 @@ class ResultsView(QWidget):
         parent.addChild(row)
         self.tree.setItemWidget(row, 1, self._cell_for(entry))
         for index, result in enumerate(entry.results):
-            self._add_result(row, result, entry.submission, item_name, usual=index == 0)
-        self._add_action(row, "All runs", "all-runs", (item_name, entry))
+            self._add_result(row, result, entry.submission, item.name, usual=index == 0)
+        self._add_action(row, "All runs", "all-runs", (item, entry))
         self._add_action(row, "Open submission folder", "open-folder", entry.submission)
         self._add_action(row, "View in Inspect Grades", "inspect", entry.submission)
 
@@ -737,13 +744,13 @@ class ResultsView(QWidget):
             ),
         )
         for test, entry in row.affected:
-            test_row = QTreeWidgetItem([test.name, "", "", _results_seen(entry)])
+            test_row = QTreeWidgetItem([test.label, "", "", _results_seen(entry)])
             test_row.setData(0, _KIND, "in-test-view")
             test_row.setData(0, _PAYLOAD, test.name)
             test_row.setForeground(0, self._brush(_DOT[test.state]))
             item.addChild(test_row)
             self.tree.setItemWidget(test_row, 2, self._cell_for(entry))
-            self._add_action(test_row, "All runs", "all-runs", (test.name, entry))
+            self._add_action(test_row, "All runs", "all-runs", (test, entry))
             self._add_action(test_row, "In test view", "in-test-view", test.name)
         if row.broke:
             broke_row = QTreeWidgetItem([f"Runs with no result · {row.broke_text}"])
@@ -773,15 +780,16 @@ class ResultsView(QWidget):
         elif kind == "inspect":
             self.inspect_requested.emit(payload)
         elif kind == "all-runs" and self._report is not None:
-            item_name, entry = payload
+            shown, entry = payload
             dialog = SubmissionDetailDialog(
                 self,
                 self._theme,
                 self._report,
-                item_name,
+                shown.name,
                 entry,
                 open_folder=self.open_folder_requested.emit,
                 on_inspect=self.inspect_requested.emit,
+                item_label=shown.label,
             )
             self.dialog_launcher(dialog)
 
@@ -872,7 +880,7 @@ class _SubmissionRow:
     def of(cls, report: StabilityReport, submission: SubmissionStability) -> _SubmissionRow:
         affected = [
             (test, entry)
-            for test in report.tests
+            for test in sorted(report.tests, key=lambda t: t.order)
             for entry in test.affected
             if entry.submission == submission.name
         ]
