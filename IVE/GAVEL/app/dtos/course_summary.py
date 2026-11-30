@@ -37,6 +37,10 @@ class TrackedFile:
     The timestamps are file modification times, shown to the user; None means
     the copy is missing. Whether a copy is current is decided by comparing
     hashes, so re-downloading an identical file does not make it out of date.
+
+    A path ending in "/" is one module's Gradescope submissions, such as
+    "gradescope_submissions/m1/". Its original is the module's export zip and
+    its anonymized copy is the module's folder of anonymized submissions.
     """
 
     path: str
