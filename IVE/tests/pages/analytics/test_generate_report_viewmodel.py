@@ -451,6 +451,55 @@ def test_generate_heat_map_accountability_invariant_holds_across_all_outcomes(
     assert accounted_for == 4
 
 
+def _build_signed_error_accountability_course(tmp_path: Path) -> Path:
+    """A course with one submission in each of the signed-error report's
+    three outcome buckets for scored, unmatched, and failed."""
+    folder = Workspace(tmp_path).course(CourseKey.parse(_FOLDER_NAME))
+    folder.anonymized.root.mkdir(parents=True)
+
+    folder.anonymized.gradebook_csv.write_text(
+        "Student,ID,SIS Login ID,Section," + _MODULE_9_COLUMN + "\n"
+        ",,,,Manual Posting\n"
+        "    Points Possible,,,,32.00\n"
+        '"Scored, Student",3001,student_scored,001,30.00\n'
+        '"Failed, Student",3003,student_failed,001,0.00\n',
+        encoding="utf-8",
+    )
+
+    module = folder.anonymized.module_submissions(9)
+    module.extracted_dir.mkdir(parents=True)
+    (module.extracted_dir / "submission_metadata.yml").write_text(
+        _submission_block("3001", "student_scored@asu.edu", "Scored Student", set(_ALL_TEST_NAMES))
+        + _accountability_submission_block(
+            "3002", "student_unmatched@asu.edu", [_ALL_TEST_NAMES[0]]
+        )
+        + _accountability_submission_block("3003", "student_failed@asu.edu", [_ALL_TEST_NAMES[0]]),
+        encoding="utf-8",
+    )
+
+    return tmp_path
+
+
+def test_generate_accountability_invariant_holds_across_all_outcomes(
+    tmp_path: Path, readers: DatasetReaders
+) -> None:
+    """The signed-error report's accountability invariant that is
+    run through the full workspace-and-viewmodel path where
+    every submission in the fixture is exactly one of scored, unmatched, or
+    failed."""
+    workspace_root = _build_signed_error_accountability_course(tmp_path)
+    vm = GenerateReportViewModel(readers)
+    course = _course(workspace_root, readers)
+
+    outcome = vm.generate(workspace_root, course, 9, "ser334_m9", _MODULE_9_COLUMN)
+
+    assert outcome.scored == 1
+    assert outcome.unmatched == 1
+    assert outcome.failed == 1
+    accounted_for = outcome.scored + outcome.unmatched + outcome.failed
+    assert accounted_for == 3
+
+
 def test_generate_heat_map_output_paths_do_not_collide_across_rubric_assignments(
     tmp_path: Path, readers: DatasetReaders
 ) -> None:
