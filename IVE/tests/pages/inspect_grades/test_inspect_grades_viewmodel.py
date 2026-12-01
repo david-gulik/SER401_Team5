@@ -639,12 +639,15 @@ def test_matches_gradescope_submissions_to_canvas_students(vm):
     matched = vm.matched_proxy_submissions()
 
     assert matched == {
-        100001: submission_1,
-        100002: submission_2,
+        100001: [submission_1],
+        100002: [submission_2],
     }
 
+    assert vm.unmatched_submission_count == 1
+    assert vm.duplicate_submission_count == 0
 
-def test_duplicate_gradescope_submissions_are_not_matched(vm):
+
+def test_duplicate_gradescope_submissions_are_grouped(vm):
     vm.gradebook = SimpleNamespace(
         rows=[
             SimpleNamespace(sis_login_id="student1", canvas_id=100001),
@@ -659,8 +662,12 @@ def test_duplicate_gradescope_submissions_are_not_matched(vm):
     vm.proxy_grades = (first, duplicate, valid)
 
     assert vm.matched_proxy_submissions() == {
-        100002: valid,
+        100001: [first, duplicate],
+        100002: [valid],
     }
+
+    assert vm.unmatched_submission_count == 0
+    assert vm.duplicate_submission_count == 1
 
 
 def test_calculates_proxy_scores_for_matched_students(vm, monkeypatch):
@@ -698,7 +705,7 @@ def test_calculates_proxy_scores_for_matched_students(vm, monkeypatch):
     monkeypatch.setattr(
         vm,
         "matched_proxy_submissions",
-        lambda: {100002: submission},
+        lambda: {100002: [submission]},
     )
     monkeypatch.setattr(
         "GAVEL.pages.inspect_grades.viewmodel.match_proxy_criteria_to_rubric",
@@ -719,6 +726,133 @@ def test_calculates_proxy_scores_for_matched_students(vm, monkeypatch):
         100002: {
             "crit_1": 3.0,
             "crit_2": 2.0,
+        }
+    }
+
+
+@pytest.mark.parametrize("reverse_order", [False, True])
+def test_calculates_highest_proxy_score_for_duplicate_submissions(vm, monkeypatch, reverse_order):
+    mapping = SimpleNamespace(criteria=[SimpleNamespace(name="Problem 1")])
+    rubric = SimpleNamespace(criteria=[SimpleNamespace(id="crit_1")])
+
+    older = SimpleNamespace(
+        created_at="2026-11-20T12:00:00",
+        score=9.0,
+    )
+    newer = SimpleNamespace(
+        created_at="2026-11-22T12:00:00",
+        score=6.0,
+    )
+
+    submissions = [older, newer]
+
+    if reverse_order:
+        submissions.reverse()
+
+    vm.rubric_definition = rubric
+
+    monkeypatch.setattr(
+        vm,
+        "resolve_mapping_name",
+        lambda: "test_mapping",
+    )
+    monkeypatch.setitem(
+        __import__(
+            "GAVEL.pages.inspect_grades.viewmodel",
+            fromlist=["MAPPINGS"],
+        ).MAPPINGS,
+        "test_mapping",
+        mapping,
+    )
+    monkeypatch.setattr(
+        vm,
+        "matched_proxy_submissions",
+        lambda: {100001: submissions},
+    )
+    monkeypatch.setattr(
+        "GAVEL.pages.inspect_grades.viewmodel.match_proxy_criteria_to_rubric",
+        lambda mapping, rubric: {
+            "Problem 1": rubric.criteria[0],
+        },
+    )
+    monkeypatch.setattr(
+        "GAVEL.pages.inspect_grades.viewmodel.compute_proxy_grade",
+        lambda submission, mapping: SimpleNamespace(
+            criterion_scores=(submission.score,),
+        ),
+    )
+
+    scores = vm.calculated_proxy_scores()
+
+    assert scores == {100001: {"crit_1": 9.0}}
+
+
+@pytest.mark.parametrize("reverse_order", [False, True])
+def test_equal_proxy_totals_select_newest_submission(vm, monkeypatch, reverse_order):
+    mapping = SimpleNamespace(
+        criteria=[
+            SimpleNamespace(name="Problem 1"),
+            SimpleNamespace(name="Problem 2"),
+        ]
+    )
+    rubric = SimpleNamespace(
+        criteria=[
+            SimpleNamespace(id="crit_1"),
+            SimpleNamespace(id="crit_2"),
+        ]
+    )
+
+    older = SimpleNamespace(
+        created_at="2026-11-20T12:00:00",
+        scores=(7.0, 3.0),
+    )
+    newer = SimpleNamespace(
+        created_at="2026-11-22T12:00:00",
+        scores=(6.0, 4.0),
+    )
+
+    submissions = [older, newer]
+    if reverse_order:
+        submissions.reverse()
+
+    vm.rubric_definition = rubric
+
+    monkeypatch.setattr(
+        vm,
+        "resolve_mapping_name",
+        lambda: "test_mapping",
+    )
+    monkeypatch.setitem(
+        __import__(
+            "GAVEL.pages.inspect_grades.viewmodel",
+            fromlist=["MAPPINGS"],
+        ).MAPPINGS,
+        "test_mapping",
+        mapping,
+    )
+    monkeypatch.setattr(
+        vm,
+        "matched_proxy_submissions",
+        lambda: {100001: submissions},
+    )
+    monkeypatch.setattr(
+        "GAVEL.pages.inspect_grades.viewmodel.match_proxy_criteria_to_rubric",
+        lambda mapping, rubric: {
+            "Problem 1": rubric.criteria[0],
+            "Problem 2": rubric.criteria[1],
+        },
+    )
+    monkeypatch.setattr(
+        "GAVEL.pages.inspect_grades.viewmodel.compute_proxy_grade",
+        lambda submission, mapping: SimpleNamespace(
+            criterion_scores=submission.scores,
+        ),
+    )
+
+    assert vm.calculated_proxy_scores() == {
+        100001: {
+            "crit_1": 6.0,
+            "crit_2": 4.0,
         }
     }
 
@@ -967,3 +1101,4 @@ def test_proxy_scores_handle_incomplete_test_results(vm, monkeypatch, tests, out
         assert scores == {}
 
     assert vm.proxy_calculation_error is None
+    assert vm.incomplete_submission_count == (0 if expected_zero else 1)

@@ -36,12 +36,6 @@ class InspectGradesTab(ScrollableTab):
         self.autograder_zip_combo = QComboBox()
         self.autograder_zip_combo.setEnabled(False)
 
-        self.autograder_zip_combo.setStyleSheet("""
-            QComboBox:disabled {
-                color: #AAB8C8;
-            }
-        """)
-
         self.autograder_zip_combo.setToolTip(
             "Select an available autograder ZIP for the current course."
         )
@@ -360,8 +354,13 @@ class InspectGradesTab(ScrollableTab):
                 self.proxy_panel.total_label.setText("Total: — (proxy grades unavailable)")
             else:
                 proxy_total = sum(proxy_scores.values())
+
+                is_partial = any(criterion.id not in proxy_scores for criterion in rubric.criteria)
+
+                partial_label = " (partial)" if is_partial else ""
+
                 self.proxy_panel.total_label.setText(
-                    f"Total: {proxy_total:g} / {rubric.points_possible:g}"
+                    f"Total: {proxy_total:g} / {rubric.points_possible:g}{partial_label}"
                 )
 
     def _refresh_corrected_human_panel(self, student_id: int) -> None:
@@ -520,6 +519,22 @@ class InspectGradesTab(ScrollableTab):
             messages.append(f"Proxy grades: {self._viewmodel.proxy_grades_error}")
         else:
             messages.append(f"Proxy grades: {len(self._viewmodel.proxy_grades)} submissions")
+
+        if (
+            self._viewmodel.gradebook is not None
+            and self._viewmodel.resolve_mapping_name() is not None
+            and self._viewmodel.proxy_calculation_error is None
+        ):
+            unmatched = self._viewmodel.unmatched_submission_count
+            duplicate = self._viewmodel.duplicate_submission_count
+            incomplete = self._viewmodel.incomplete_submission_count
+
+            messages.append(
+                f"Proxy comparisons: {len(self._proxy_scores_by_student)} students calculated. "
+                f"Unmatched submissions: {unmatched}, "
+                f"additional attempts: {duplicate}, "
+                f"incomplete results: {incomplete}."
+            )
 
         mapping_name = self._viewmodel.resolve_mapping_name()
 
