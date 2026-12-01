@@ -56,6 +56,10 @@ class InspectGradesViewModel:
         self.gradebook_error: str | None = None
         self.proxy_calculation_error: str | None = None
 
+        self.unmatched_submission_count = 0
+        self.duplicate_submission_count = 0
+        self.incomplete_submission_count = 0
+
         self.available_autograder_zips: tuple[Path, ...] = ()
         self.selected_autograder_zip: Path | None = None
         self.autograder_zip_error: str | None = None
@@ -215,35 +219,37 @@ class InspectGradesViewModel:
 
         return name if name in MAPPINGS else None
 
-    def matched_proxy_submissions(self) -> dict[int, GradescopeSubmission]:
+    def matched_proxy_submissions(self) -> dict[int, list[GradescopeSubmission]]:
+        self.unmatched_submission_count = 0
+        self.duplicate_submission_count = 0
+
         if self.gradebook is None:
             return {}
 
         rows_by_login = gradebook_rows_by_login(self.gradebook)
         matched = {}
-        duplicate_students = set()
 
         for submission in self.proxy_grades:
             login = student_key(submission.submitter.email)
             row = rows_by_login.get(login)
 
             if row is None:
+                self.unmatched_submission_count += 1
                 continue
 
             student_id = row.canvas_id
+            matched.setdefault(student_id, []).append(submission)
 
-            if student_id in matched:
-                duplicate_students.add(student_id)
-            else:
-                matched[student_id] = submission
-
-        for student_id in duplicate_students:
-            matched.pop(student_id, None)
+            if len(matched[student_id]) > 1:
+                self.duplicate_submission_count += 1
 
         return matched
 
     def calculated_proxy_scores(self) -> dict[int, dict[str, float]]:
         self.proxy_calculation_error = None
+        self.unmatched_submission_count = 0
+        self.duplicate_submission_count = 0
+        self.incomplete_submission_count = 0
 
         mapping_name = self.resolve_mapping_name()
 
@@ -263,24 +269,51 @@ class InspectGradesViewModel:
 
         scores_by_student = {}
 
-        for student_id, submission in self.matched_proxy_submissions().items():
-            try:
-                result = compute_proxy_grade(submission, mapping)
-                criterion_scores = result.criterion_scores
-            except MissingTestResultsError:
-                if no_tests_ran_on_the_submitted_code(submission):
-                    criterion_scores = tuple(0.0 for _ in mapping.criteria)
-                else:
-                    continue
+        for student_id, submissions in self.matched_proxy_submissions().items():
+            best_scores = None
+            best_total = None
+            best_submission = None
 
-            scores_by_student[student_id] = {
-                criterion_match[criterion.name].id: float(score)
-                for criterion, score in zip(
-                    mapping.criteria,
-                    criterion_scores,
-                    strict=True,
-                )
-            }
+            for submission in submissions:
+                try:
+                    result = compute_proxy_grade(submission, mapping)
+                    criterion_scores = result.criterion_scores
+                except MissingTestResultsError:
+                    if no_tests_ran_on_the_submitted_code(submission):
+                        criterion_scores = tuple(0.0 for _ in mapping.criteria)
+                    else:
+                        self.incomplete_submission_count += 1
+                        continue
+
+                total = sum(criterion_scores)
+
+                if best_total is None or total > best_total:
+                    select_submission = True
+                elif total == best_total:
+                    current_date = getattr(submission, "created_at", None)
+                    best_date = getattr(best_submission, "created_at", None)
+                    select_submission = (
+                        current_date is not None
+                        and best_date is not None
+                        and current_date > best_date
+                    )
+                else:
+                    select_submission = False
+
+                if select_submission:
+                    best_total = total
+                    best_submission = submission
+                    best_scores = {
+                        criterion_match[criterion.name].id: float(score)
+                        for criterion, score in zip(
+                            mapping.criteria,
+                            criterion_scores,
+                            strict=True,
+                        )
+                    }
+
+            if best_scores is not None:
+                scores_by_student[student_id] = best_scores
 
         return scores_by_student
 
@@ -333,6 +366,10 @@ class InspectGradesViewModel:
         self.gradebook = None
         self.gradebook_error = None
         self.proxy_calculation_error = None
+
+        self.unmatched_submission_count = 0
+        self.duplicate_submission_count = 0
+        self.incomplete_submission_count = 0
 
     def _clear_autograder_zips(self) -> None:
         self.available_autograder_zips = ()

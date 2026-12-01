@@ -1,4 +1,5 @@
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from PyQt6.QtCore import Qt
@@ -8,6 +9,7 @@ from GAVEL.app.dtos.rubric_definition import (
     RubricCriterionDefinition,
     RubricDefinition,
 )
+from GAVEL.app.usecases.proxy_grade.mappings.registry import MAPPINGS
 from GAVEL.app.workspace.layout import Workspace
 from GAVEL.bootstrap import build_dataset_readers
 from GAVEL.pages.inspect_grades.correction_store import load_corrections
@@ -935,6 +937,104 @@ def test_calculated_proxy_scores_populate_student_matrix(qapp, theme, monkeypatc
     tab.deleteLater()
 
 
+def test_assignment_selection_calculates_real_proxy_scores(qapp, theme, monkeypatch):
+    test_gradebook = SimpleNamespace(
+        rows=[
+            SimpleNamespace(
+                sis_login_id="student2",
+                canvas_id=100002,
+            ),
+        ],
+    )
+
+    monkeypatch.setattr(
+        "GAVEL.pages.inspect_grades.viewmodel.CourseDataset.gradebook",
+        lambda self: test_gradebook,
+    )
+
+    tab, vm = _tab(theme)
+    tab.set_course(COURSE)
+    tab.assignment_combo.setCurrentIndex(2)
+
+    rubric = vm.rubric_definition
+    student = test_gradebook.rows[0]
+
+    criteria = []
+    tests = []
+
+    for index, criterion in enumerate(rubric.criteria, start=1):
+        test_name = f"integration_test_{index}"
+
+        criteria.append(
+            SimpleNamespace(
+                name=criterion.description,
+                tiers=(
+                    SimpleNamespace(
+                        all_of=(test_name,),
+                        any_of=(),
+                        at_least=0,
+                        points=criterion.points,
+                    ),
+                ),
+            )
+        )
+
+        tests.append(
+            SimpleNamespace(
+                name=test_name,
+                score=1.0,
+                max_score=1.0,
+            )
+        )
+
+    mapping = SimpleNamespace(
+        criteria=tuple(criteria),
+        test_names=lambda: tuple(test.name for test in tests),
+    )
+
+    monkeypatch.setitem(MAPPINGS, "test_mapping", mapping)
+    monkeypatch.setattr(
+        InspectGradesViewModel,
+        "resolve_mapping_name",
+        lambda self: "test_mapping",
+    )
+
+    login = student.sis_login_id
+    email = login if "@" in login else f"{login}@example.com"
+
+    submission = SimpleNamespace(
+        submitter=SimpleNamespace(email=email),
+        tests=tuple(tests),
+        output="",
+    )
+
+    monkeypatch.setattr(
+        "GAVEL.pages.inspect_grades.viewmodel.CourseDataset.gradescope_submissions",
+        lambda self, module_number: (submission,),
+    )
+
+    tab.assignment_combo.setCurrentIndex(0)
+    tab.assignment_combo.setCurrentIndex(2)
+
+    expected_scores = {criterion.id: criterion.points for criterion in rubric.criteria}
+
+    assert tab._proxy_scores_by_student == {
+        100002: expected_scores,
+    }
+
+    assert vm.proxy_calculation_error is None
+
+    matrix = tab.student_grade_matrix.table
+    assert matrix.item(1, 2).text() == "6"
+
+    matrix.selectRow(1)
+
+    assert tab.proxy_panel.total_label.text() == "Total: 6 / 6"
+    assert "1 students calculated" in tab.status_label.text()
+
+    tab.deleteLater()
+
+
 def test_selected_student_displays_calculated_proxy_grades(qapp, theme, monkeypatch):
     monkeypatch.setattr(
         InspectGradesViewModel,
@@ -971,6 +1071,34 @@ def test_selected_student_displays_calculated_proxy_grades(qapp, theme, monkeypa
     tab.student_grade_matrix.table.selectRow(0)
 
     assert tab.proxy_panel.total_label.text() == ("Total: — (proxy grades unavailable)")
+
+    tab.deleteLater()
+
+
+def test_selected_student_displays_partial_proxy_total(qapp, theme, monkeypatch):
+    monkeypatch.setattr(
+        InspectGradesViewModel,
+        "resolve_mapping_name",
+        lambda self: "test_mapping",
+    )
+
+    monkeypatch.setattr(
+        InspectGradesViewModel,
+        "calculated_proxy_scores",
+        lambda self: {
+            100002: {
+                "crit_1": 3.0,
+            },
+        },
+    )
+
+    tab, vm = _tab(theme)
+    tab.set_course(COURSE)
+    tab.assignment_combo.setCurrentIndex(2)
+
+    tab.student_grade_matrix.table.selectRow(1)
+
+    assert tab.proxy_panel.total_label.text() == "Total: 3 / 6 (partial)"
 
     tab.deleteLater()
 
@@ -1099,5 +1227,41 @@ def test_missing_proxy_mapping_displays_status_message(qapp, theme):
 
     assert tab.student_grade_matrix.table.rowCount() == 2
     assert tab.student_grade_matrix.table.item(1, 1).text() == "4"
+
+    tab.deleteLater()
+
+
+def test_proxy_comparison_status_displays_submission_counts(qapp, theme, monkeypatch):
+    tab, vm = _tab(theme)
+
+    tab.set_course(COURSE)
+    tab.assignment_combo.setCurrentIndex(2)
+
+    monkeypatch.setattr(
+        vm,
+        "resolve_mapping_name",
+        lambda: "test_mapping",
+    )
+
+    vm.gradebook = object()
+    vm.proxy_calculation_error = None
+
+    vm.unmatched_submission_count = 1
+    vm.duplicate_submission_count = 2
+    vm.incomplete_submission_count = 1
+
+    tab._proxy_scores_by_student = {
+        100001: {"crit_1": 4.0},
+        100002: {"crit_1": 3.0},
+    }
+
+    tab._render_grading_status()
+
+    status = tab.status_label.text()
+
+    assert "Proxy comparisons: 2 students calculated." in status
+    assert "Unmatched submissions: 1" in status
+    assert "additional attempts: 2" in status
+    assert "incomplete results: 1" in status
 
     tab.deleteLater()
