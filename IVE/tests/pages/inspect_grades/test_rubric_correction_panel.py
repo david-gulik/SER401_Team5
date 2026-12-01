@@ -1,3 +1,5 @@
+from PyQt6.QtWidgets import QLabel
+
 from GAVEL.app.dtos.rubric_definition import (
     RubricCriterionDefinition,
     RubricRating,
@@ -43,18 +45,16 @@ def test_displays_selected_criterion(qapp, theme):
         original_score=2.0,
     )
 
-    assert panel.student_label.text() == "Student: 100002"
-    assert panel.criterion_label.text() == "Criterion: Code Correctness"
-    assert panel.original_grade_label.text() == ("Original Grade (Canvas): 2 / 4")
+    assert panel.original_grade_value.text() == "2 / 4"
 
     assert panel.description_text.text() == ("Code produces the expected output.")
 
     buttons = panel.grade_buttons.buttons()
 
     assert len(buttons) == 3
-    assert any("Full Credit: 4 / 4" in button.text() for button in buttons)
-    assert any("Partial Credit: 2 / 4" in button.text() for button in buttons)
-    assert any("No Credit: 0 / 4" in button.text() for button in buttons)
+    assert any(button.text() == "4 / 4" for button in buttons)
+    assert any(button.text() == "2 / 4" for button in buttons)
+    assert any(button.text() == "0 / 4" for button in buttons)
 
     assert panel.notes_input.isEnabled()
 
@@ -134,9 +134,7 @@ def test_clearing_panel_resets_selection(qapp, theme):
 
     panel.clear()
 
-    assert panel.student_label.text() == "Student: —"
-    assert panel.criterion_label.text() == "Criterion: —"
-    assert panel.original_grade_label.text() == "Original Grade (Canvas): —"
+    assert panel.original_grade_value.text() == "—"
     assert panel.grade_buttons.buttons() == []
     assert panel.notes_input.toPlainText() == ""
     assert not panel.notes_input.isEnabled()
@@ -158,11 +156,15 @@ def test_handles_missing_numeric_ratings(qapp, theme):
     panel.set_criterion(100002, criterion, None)
 
     assert panel.grade_buttons.buttons() == []
-    assert panel.original_grade_label.text() == ("Original Grade (Canvas): — / —")
+    assert panel.original_grade_value.text() == "— / —"
 
-    assert (
-        panel.grade_options_layout.itemAt(1).widget().text()
-        == "No predefined rubric ratings available."
+    assert any(
+        item.widget() is not None
+        and isinstance(item.widget(), QLabel)
+        and item.widget().text() == "No predefined rubric ratings available."
+        for item in (
+            panel.grade_buttons_layout.itemAt(i) for i in range(panel.grade_buttons_layout.count())
+        )
     )
 
     panel.deleteLater()
@@ -196,14 +198,13 @@ def test_switching_criterion_resets_previous_values(qapp, theme):
 
     panel.set_criterion(100002, second_criterion, 1.0)
 
-    assert panel.student_label.text() == "Student: 100002"
-    assert panel.criterion_label.text() == "Criterion: Documentation"
-    assert panel.original_grade_label.text() == ("Original Grade (Canvas): 1 / 2")
+    assert panel.original_grade_value.text() == "1 / 2"
     assert panel.description_text.text() == ("Second criterion description.")
 
     buttons = panel.grade_buttons.buttons()
     assert len(buttons) == 1
-    assert buttons[0].text() == "Partial Credit: 1 / 2"
+    assert buttons[0].text() == "1 / 2"
+    assert buttons[0].toolTip() == "Partial Credit"
     assert buttons[0].isChecked()
     assert panel.notes_input.toPlainText() == ""
 

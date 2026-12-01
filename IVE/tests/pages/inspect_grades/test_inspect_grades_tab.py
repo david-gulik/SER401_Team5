@@ -484,20 +484,13 @@ def test_criterion_selection_updates_rubric_correction_panel(qapp, theme):
 
     correction_panel = tab.rubric_correction_panel
 
-    assert correction_panel.student_label.text() == "Student: 100001"
-    assert correction_panel.criterion_label.text() == (
-        f"Criterion: {rubric.criteria[0].description}"
-    )
-    assert correction_panel.original_grade_label.text() == (
-        f"Original Grade (Canvas): 4 / {rubric.criteria[0].points:g}"
-    )
+    assert correction_panel.original_grade_value.text() == (f"4 / {rubric.criteria[0].points:g}")
 
     assert tab.human_panel.criteria_layout.itemAt(0).widget().property("selected") == "true"
     assert tab.proxy_panel.criteria_layout.itemAt(0).widget().property("selected") == "true"
 
     tab.student_grade_matrix.table.selectRow(1)
 
-    assert correction_panel.student_label.text() == "Student: —"
     assert correction_panel.grade_buttons.buttons() == []
 
     tab.deleteLater()
@@ -592,9 +585,7 @@ def test_reselecting_criterion_restores_correction(qapp, theme):
     assert buttons[0].isChecked()
     assert not buttons[1].isChecked()
 
-    assert tab.rubric_correction_panel.original_grade_label.text() == (
-        "Original Grade (Canvas): 1 / 2"
-    )
+    assert tab.rubric_correction_panel.original_grade_value.text() == "1 / 2"
 
     assert tab.human_panel.total_label.text() == ("Total: 5 / 6 (corrected)")
 
@@ -632,9 +623,7 @@ def test_switching_students_preserves_corrected_grades(qapp, theme):
     buttons = tab.rubric_correction_panel.grade_buttons.buttons()
 
     assert buttons[0].isChecked()
-    assert tab.rubric_correction_panel.original_grade_label.text() == (
-        "Original Grade (Canvas): 1 / 2"
-    )
+    assert tab.rubric_correction_panel.original_grade_value.text() == "1 / 2"
 
     tab.deleteLater()
 
