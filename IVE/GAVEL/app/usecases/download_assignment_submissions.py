@@ -38,7 +38,7 @@ def build_submission_filename(
     for late submissions and whether a resubmission gets a ``-1``/``-2``
     suffix.
     """
-    name_part = sortable_name.replace(", ", "").replace(",", "").replace(" ", "")
+    name_part = sortable_name.replace(", ", "").replace(",", "").replace(" ", "").replace("_", "")
     return f"{name_part}_{user_id}_{attachment_id}_{filename}"
 
 
@@ -92,45 +92,65 @@ class DownloadAssignmentSubmissionsUseCase:
         )
 
         students_with_no_attachments = sum(1 for s in submissions if not s.attachments)
-        failed: list[FailedAttachment] = []
-        entries: list[tuple[str, CanvasSubmission, CanvasAttachment, bytes]] = []
-        for submission in submissions:
-            for attachment in submission.attachments:
-                try:
-                    content = self._canvas_client.fetch_attachment_bytes(attachment.url)
-                except Exception as exc:  # noqa: BLE001 - one bad attachment must not lose the rest
-                    log.warning(
-                        "Could not download attachment %s for user %s: %s",
-                        attachment.id,
-                        submission.user_id,
-                        exc,
-                    )
-                    failed.append(
-                        FailedAttachment(
-                            user_id=submission.user_id,
-                            attachment_id=attachment.id,
-                            display_name=attachment.display_name,
-                            error=str(exc),
-                        )
-                    )
-                    continue
-                name = build_submission_filename(
-                    submission.sortable_name,
-                    submission.user_id,
-                    attachment.id,
-                    attachment.display_name,
-                )
-                entries.append((name, submission, attachment, content))
-
         target_folder.path.mkdir(parents=True, exist_ok=True)
-        with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as archive:
-            for name, _submission, _attachment, content in entries:
-                # A fixed entry time, so the same files always make the same zip
-                # and a download of unchanged submissions keeps its recorded hash.
-                info = zipfile.ZipInfo(name, date_time=_ENTRY_TIME)
-                info.compress_type = zipfile.ZIP_DEFLATED
-                archive.writestr(info, content)
 
+        # Writes to a temp file first and then swapped into place once everything is saved.
+        tmp_path = zip_path.with_name(zip_path.name + ".tmp")
+        failed: list[FailedAttachment] = []
+        saved_entries: list[tuple[str, CanvasSubmission, CanvasAttachment]] = []
+        with zipfile.ZipFile(tmp_path, "w", zipfile.ZIP_DEFLATED) as archive:
+            for submission in submissions:
+                for attachment in submission.attachments:
+                    try:
+                        content = self._canvas_client.fetch_attachment_bytes(attachment.url)
+                    except Exception as exc:  # noqa: BLE001 - one bad attachment must not lose the rest
+                        log.warning(
+                            "Could not download attachment %s for user %s: %s",
+                            attachment.id,
+                            submission.user_id,
+                            exc,
+                        )
+                        failed.append(
+                            FailedAttachment(
+                                user_id=submission.user_id,
+                                attachment_id=attachment.id,
+                                display_name=attachment.display_name,
+                                error=str(exc),
+                            )
+                        )
+                        continue
+                    name = build_submission_filename(
+                        submission.sortable_name,
+                        submission.user_id,
+                        attachment.id,
+                        attachment.display_name,
+                    )
+                    # A fixed entry time, so the same files always make the same zip
+                    # and a download of unchanged submissions keeps its recorded hash.
+                    info = zipfile.ZipInfo(name, date_time=_ENTRY_TIME)
+                    info.compress_type = zipfile.ZIP_DEFLATED
+                    archive.writestr(info, content)
+                    saved_entries.append((name, submission, attachment))
+
+        if not saved_entries and failed:
+            # Case if nothing usable comes back. Does not touch any previously-saved zip
+            # and skips recording the download.
+            tmp_path.unlink(missing_ok=True)
+            message = (
+                f"Could not download any attachments for course {request.course_id}, "
+                f"assignment {assignment.id} ({len(failed)} attachment(s) failed). "
+                "Nothing was saved; fix the failures and try again."
+            )
+            return DownloadAssignmentSubmissionsResult(
+                saved_path=zip_path,
+                assignment_folder=target_folder,
+                attachments_saved=0,
+                students_with_no_attachments=students_with_no_attachments,
+                failed_attachments=tuple(failed),
+                message=message,
+            )
+
+        tmp_path.replace(zip_path)
         _extract(zip_path, target_folder.submissions_extracted_dir)
 
         sidecar = [
@@ -142,7 +162,7 @@ class DownloadAssignmentSubmissionsUseCase:
                 "display_name": attachment.display_name,
                 "saved_as": name,
             }
-            for name, submission, attachment, _content in entries
+            for name, submission, attachment in saved_entries
         ]
         target_folder.submissions_json.write_text(
             json.dumps(sidecar, indent=2) + "\n", encoding="utf-8"
@@ -167,7 +187,7 @@ class DownloadAssignmentSubmissionsUseCase:
 
         message = (
             f"Submissions for course {request.course_id}, assignment {assignment.id} "
-            f"saved to {zip_path} ({len(entries)} file(s), "
+            f"saved to {zip_path} ({len(saved_entries)} file(s), "
             f"{students_with_no_attachments} student(s) with nothing submitted"
         )
         if failed:
@@ -177,7 +197,7 @@ class DownloadAssignmentSubmissionsUseCase:
         return DownloadAssignmentSubmissionsResult(
             saved_path=zip_path,
             assignment_folder=target_folder,
-            attachments_saved=len(entries),
+            attachments_saved=len(saved_entries),
             students_with_no_attachments=students_with_no_attachments,
             failed_attachments=tuple(failed),
             message=message,

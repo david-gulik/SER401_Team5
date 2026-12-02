@@ -1204,7 +1204,7 @@ class DownloadViewModel(QObject):
                     skipped.append(f"'{assignment.name}' does not accept file uploads")
                 else:
                     if assignment is None:
-                        assignment = CanvasAssignment(id=assignment_id, name="")
+                        assignment = CanvasAssignment(id=assignment_id, name="", has_rubric=False)
                     try:
                         result = use_case.execute(
                             DownloadAssignmentSubmissionsRequest(

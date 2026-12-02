@@ -12,6 +12,7 @@ from GAVEL.app.dtos.canvas_course import (
     CanvasCourse,
     CanvasSubmission,
 )
+from GAVEL.app.workspace.manifest import load_manifest
 from GAVEL.core.status import Status
 from GAVEL.pages.download.viewmodel import DownloadViewModel, ShowError, ShowInfo
 from GAVEL.services.logger import AppLogger
@@ -209,3 +210,16 @@ def test_typed_id_that_was_never_loaded_is_still_attempted(qapp, tmp_path):
     wait_for_workers(qapp)
     assert canvas.submissions_calls == [12]
     assert vm.get_state().status is Status.NOMINAL
+
+
+def test_typed_id_that_was_never_loaded_does_not_claim_a_rubric(qapp, tmp_path):
+    canvas = SubmissionsCanvasClient(assignments=[NO_UPLOAD])
+    vm = make_vm(qapp, canvas, tmp_path)
+    vm.set_assignment_ids("12")  # never loaded, so has_rubric is unknown here
+    vm.download_assignment_submissions()
+    wait_for_workers(qapp)
+
+    manifest_path = tmp_path / "courses" / "ser401_26fc_12345" / "manifest.json"
+    entry = load_manifest(manifest_path).assignment(12)
+    assert entry is not None
+    assert entry.has_rubric is False

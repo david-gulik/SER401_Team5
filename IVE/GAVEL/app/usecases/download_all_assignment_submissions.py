@@ -41,6 +41,7 @@ class AssignmentSubmissionsDownloadOutcome:
     accepts_file_uploads: bool | None
     error: str | None
     already_downloaded: bool = False
+    failed_attachment_count: int = 0
 
     @property
     def status(self) -> str:
@@ -50,6 +51,8 @@ class AssignmentSubmissionsDownloadOutcome:
             return "failed"
         if self.accepts_file_uploads is False:
             return "skipped"
+        if self.failed_attachment_count:
+            return "failed"
         return "succeeded"
 
 
@@ -76,7 +79,7 @@ class DownloadAllAssignmentSubmissionsResult:
 
 class DownloadAllAssignmentSubmissionsUseCase:
     """Downloads Canvas submission files for every file-upload assignment in a course.
-    Mirrors DownloadAllRubricAssessmentsUseCase. Eeach assignment is attempted
+    Mirrors DownloadAllRubricAssessmentsUseCase. Each assignment is attempted
     independently, so one failing does not stop the rest. An assignment that
     does not accept a direct file upload (``online_upload`` not in its
     ``submission_types``) is reported as "skipped" rather than "succeeded".
@@ -186,6 +189,7 @@ class DownloadAllAssignmentSubmissionsUseCase:
             attachments_saved=result.attachments_saved,
             accepts_file_uploads=True,
             error=None,
+            failed_attachment_count=len(result.failed_attachments),
         )
 
 
@@ -202,5 +206,11 @@ def _log_outcome(outcome: AssignmentSubmissionsDownloadOutcome, index: int, tota
         log.info("%s: already downloaded at %s", prefix, outcome.saved_path)
     elif outcome.status == "skipped":
         log.info("%s: skipped, does not accept file uploads", prefix)
-    else:
+    elif outcome.error is not None:
         log.error("%s: failed, %s", prefix, outcome.error)
+    else:
+        log.error(
+            "%s: failed, %d attachment(s) could not be downloaded",
+            prefix,
+            outcome.failed_attachment_count,
+        )
