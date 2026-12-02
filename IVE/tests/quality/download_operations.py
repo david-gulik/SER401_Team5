@@ -61,6 +61,17 @@ def _every_assignment_with_a_rubric(vm: DownloadViewModel) -> None:
     vm.set_assignment_ids(", ".join(str(a.id) for a in vm.get_state().assignments if a.has_rubric))
 
 
+def _every_assignment_with_file_uploads(vm: DownloadViewModel) -> None:
+    """What the page's Select File Uploads button checks."""
+    vm.set_assignment_ids(
+        ", ".join(
+            str(a.id)
+            for a in vm.get_state().assignments
+            if a.submission_types and "online_upload" in a.submission_types
+        )
+    )
+
+
 def _everything(vm: DownloadViewModel) -> None:
     _roster_class(vm)
     _consent_quiz(vm)
@@ -92,10 +103,15 @@ CONSENT_COMMAND: Command = (
 QUIZZES_COMMAND: Command = ("quiz", "download", *_COURSE)
 ALL_RUBRICS_COMMAND: Command = ("rubric", "download-all", *_COURSE)
 GRADESCOPE_COMMAND: Command = ("gradescope", "download", *_COURSE)
+ALL_SUBMISSIONS_COMMAND: Command = ("canvas-submissions", "download-all", *_COURSE)
 
 
 def _rubric_command(assignment_id: int) -> Command:
     return ("rubric", "download", *_COURSE, "--assignment-id", str(assignment_id))
+
+
+def _submissions_command(assignment_id: int) -> Command:
+    return ("canvas-submissions", "download", *_COURSE, "--assignment-id", str(assignment_id))
 
 
 OPERATIONS: tuple[Operation, ...] = (
@@ -114,6 +130,18 @@ OPERATIONS: tuple[Operation, ...] = (
         "download_rubric_assessment",
         _every_assignment_with_a_rubric,
         (ALL_RUBRICS_COMMAND,),
+    ),
+    Operation(
+        "selected assignment submissions",
+        "download_assignment_submissions",
+        _two_assignments,
+        (_submissions_command(PROBLEM_SET.id), _submissions_command(CAIRN.id)),
+    ),
+    Operation(
+        "all assignment submissions",
+        "download_assignment_submissions",
+        _every_assignment_with_file_uploads,
+        (ALL_SUBMISSIONS_COMMAND,),
     ),
     Operation(
         "Gradescope submissions",
@@ -135,6 +163,7 @@ OPERATIONS: tuple[Operation, ...] = (
             CONSENT_COMMAND,
             QUIZZES_COMMAND,
             ALL_RUBRICS_COMMAND,
+            ALL_SUBMISSIONS_COMMAND,
         ),
     ),
 )

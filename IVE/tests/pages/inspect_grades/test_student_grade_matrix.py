@@ -537,3 +537,142 @@ def test_correction_updates_mismatch_filter_and_legend(qapp, theme):
     assert matrix.table.item(0, 4).text() == "4*/4"
 
     matrix.deleteLater()
+
+
+def test_matrix_filters_only_mismatched_criteria(qapp, theme):
+    matrix = StudentGradeMatrix(theme)
+
+    rubric = make_rubric()
+    assessments = (
+        make_assessment(101, [4.0, 3.0, 2.0]),
+        make_assessment(102, [4.0, 2.0, 2.0]),
+    )
+    proxy_scores = {
+        101: {
+            "criterion_0": 4.0,
+            "criterion_1": 4.0,
+            "criterion_2": 2.0,
+        },
+        102: {
+            "criterion_0": 4.0,
+            "criterion_1": 2.0,
+            "criterion_2": 2.0,
+        },
+    }
+
+    matrix.display(
+        assessments,
+        rubric,
+        proxy_scores_by_student=proxy_scores,
+    )
+
+    matrix.criterion_mismatch_checkbox.setChecked(True)
+
+    assert all(not matrix.table.isColumnHidden(column) for column in range(4))
+
+    assert matrix.table.isColumnHidden(4)
+    assert not matrix.table.isColumnHidden(5)
+    assert matrix.table.isColumnHidden(6)
+
+    assert not matrix.table.isRowHidden(0)
+    assert not matrix.table.isRowHidden(1)
+
+    matrix.criterion_mismatch_checkbox.setChecked(False)
+
+    assert all(not matrix.table.isColumnHidden(column) for column in range(7))
+
+    matrix.deleteLater()
+
+
+def test_criterion_filter_respects_student_search(qapp, theme):
+    matrix = StudentGradeMatrix(theme)
+
+    rubric = make_rubric()
+    assessments = (
+        make_assessment(100001, [3.0, 4.0, 2.0]),
+        make_assessment(200002, [4.0, 3.0, 2.0]),
+    )
+    proxy_scores = {
+        100001: {
+            "criterion_0": 4.0,
+            "criterion_1": 4.0,
+            "criterion_2": 2.0,
+        },
+        200002: {
+            "criterion_0": 4.0,
+            "criterion_1": 4.0,
+            "criterion_2": 2.0,
+        },
+    }
+
+    matrix.display(
+        assessments,
+        rubric,
+        proxy_scores_by_student=proxy_scores,
+    )
+
+    matrix.mismatch_checkbox.setChecked(True)
+    matrix.criterion_mismatch_checkbox.setChecked(True)
+
+    assert not matrix.table.isColumnHidden(4)
+    assert not matrix.table.isColumnHidden(5)
+    assert matrix.table.isColumnHidden(6)
+
+    matrix.search_input.setText("100001")
+
+    assert not matrix.table.isRowHidden(0)
+    assert matrix.table.isRowHidden(1)
+    assert not matrix.table.isColumnHidden(4)
+    assert matrix.table.isColumnHidden(5)
+    assert matrix.table.isColumnHidden(6)
+
+    matrix.search_input.clear()
+
+    assert not matrix.table.isColumnHidden(4)
+    assert not matrix.table.isColumnHidden(5)
+
+    matrix.deleteLater()
+
+
+def test_criterion_filter_updates_after_correction(qapp, theme):
+    matrix = StudentGradeMatrix(theme)
+
+    rubric = make_rubric(2)
+    assessment = make_assessment(101, [3.0, 2.0])
+
+    proxy_scores = {
+        101: {
+            "criterion_0": 4.0,
+            "criterion_1": 2.0,
+        }
+    }
+
+    matrix.display(
+        (assessment,),
+        rubric,
+        proxy_scores_by_student=proxy_scores,
+    )
+
+    matrix.criterion_mismatch_checkbox.setChecked(True)
+
+    assert not matrix.table.isColumnHidden(4)
+    assert matrix.table.isColumnHidden(5)
+
+    matrix.update_corrected_row(
+        assessment,
+        rubric,
+        {(101, "criterion_0"): 4.0},
+    )
+
+    assert matrix.table.isColumnHidden(4)
+    assert matrix.table.isColumnHidden(5)
+
+    assert all(not matrix.table.isColumnHidden(column) for column in range(4))
+
+    matrix.criterion_mismatch_checkbox.setChecked(False)
+
+    assert not matrix.table.isColumnHidden(4)
+    assert not matrix.table.isColumnHidden(5)
+    assert matrix.table.item(0, 4).text() == "4*/4"
+
+    matrix.deleteLater()

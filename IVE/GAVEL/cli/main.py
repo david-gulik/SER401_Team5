@@ -19,6 +19,10 @@ from GAVEL.cli.commands.canvas_course_dataset import (
     handle_canvas_course_dataset_download,
 )
 from GAVEL.cli.commands.canvas_gradebook import handle_canvas_gradebook_download
+from GAVEL.cli.commands.canvas_submissions import (
+    handle_canvas_submissions_download,
+    handle_canvas_submissions_download_all,
+)
 from GAVEL.cli.commands.consent_form import handle_consent_form_download
 from GAVEL.cli.commands.gradescope_download import handle_gradescope_download
 from GAVEL.cli.commands.proxy_grade_report import (
@@ -162,6 +166,38 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     add_workspace_arguments(rubric_dl_all)
     rubric_dl_all.set_defaults(handler=handle_rubric_assessment_download_all)
+
+    # Canvas assignment submission commands
+    submissions_parser = subparsers.add_parser(
+        "canvas-submissions", help="Files students uploaded to Canvas assignments"
+    )
+    submissions_subparsers = submissions_parser.add_subparsers(
+        dest="submissions_command", required=True
+    )
+
+    # canvas-submissions download
+    submissions_dl = submissions_subparsers.add_parser(
+        "download", help="Download the files students uploaded to one assignment"
+    )
+    submissions_dl.add_argument(
+        "--course-id", required=True, help="Canvas course numeric identifier"
+    )
+    submissions_dl.add_argument(
+        "--assignment-id", required=True, help="Canvas assignment numeric identifier"
+    )
+    add_workspace_arguments(submissions_dl)
+    submissions_dl.set_defaults(handler=handle_canvas_submissions_download)
+
+    # canvas-submissions download-all
+    submissions_dl_all = submissions_subparsers.add_parser(
+        "download-all",
+        help="Download the uploaded files for every file-upload assignment in a course",
+    )
+    submissions_dl_all.add_argument(
+        "--course-id", required=True, help="Canvas course numeric identifier"
+    )
+    add_workspace_arguments(submissions_dl_all)
+    submissions_dl_all.set_defaults(handler=handle_canvas_submissions_download_all)
 
     # consent form commands
     consent_parser = subparsers.add_parser("consent_form", help="Canvas consent form operations")
