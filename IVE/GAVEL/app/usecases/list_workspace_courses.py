@@ -11,6 +11,7 @@ from GAVEL.app.usecases.review_course_consent import (
     ReviewCourseConsentUseCase,
 )
 from GAVEL.app.workspace.layout import (
+    ASSIGNMENT_SUBMISSIONS_FILE,
     ASSIGNMENTS_DIR,
     CONSENT_FORM_FILE,
     GRADEBOOK_FILE,
@@ -29,7 +30,7 @@ from GAVEL.app.workspace.manifest import (
 from GAVEL.app.workspace.recording import sha256_of
 
 # The files the anonymizer reads from original/ and writes to anonymized/,
-# besides one rubric_assessments.json per assignment folder.
+# besides one rubric_assessments.json and one submissions.zip per assignment folder.
 _TOP_LEVEL_FILES = (CONSENT_FORM_FILE, ROSTER_FILE, GRADEBOOK_FILE)
 
 
@@ -94,9 +95,17 @@ def _tracked_files(
             if assignment.rubric_assessments_json.is_file()
         }
     )
+    submission_paths = sorted(
+        {
+            f"{ASSIGNMENTS_DIR}/{assignment.name}/{ASSIGNMENT_SUBMISSIONS_FILE}"
+            for tree in (original, anonymized)
+            for assignment in tree.list_assignments()
+            if assignment.submissions_zip.is_file()
+        }
+    )
     return tuple(
         _tracked_file(original.root / path, anonymized.root / path, path, anonymization)
-        for path in (*_TOP_LEVEL_FILES, *rubric_paths)
+        for path in (*_TOP_LEVEL_FILES, *rubric_paths, *submission_paths)
     )
 
 

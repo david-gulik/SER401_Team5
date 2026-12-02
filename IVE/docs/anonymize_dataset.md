@@ -48,13 +48,15 @@ snapshot/
 │   ├── gradebook.csv
 │   └── assignments/
 │       └── 7216983_m1/
-│           └── rubric_assessment_12345_7216983.json
+│           ├── rubric_assessment_12345_7216983.json
+│           ├── submissions.zip
+│           └── submissions.json
 └── anonymized/
 ```
 
 The consent form is required.
 
-The roster, gradebook, and rubric assessment files are optional. Missing optional artifacts are skipped and reported in the command summary.
+The roster, gradebook, rubric assessment, and assignment submission files are optional. Missing optional artifacts are skipped and reported in the command summary.
 
 ---
 
@@ -80,8 +82,12 @@ snapshot/
     ├── gradebook.csv
     └── assignments/
         └── 7216983_m1/
-            └── rubric_assessment_12345_7216983.json
+            ├── rubric_assessment_12345_7216983.json
+            ├── submissions.zip
+            └── extracted/
 ```
+
+`submissions.json` is not written to `anonymized/`.
 
 The original files remain unchanged.
 
@@ -100,6 +106,8 @@ Consent form: 10 processed, 0 skipped, 2 excluded
 Roster: 10 processed, 0 skipped, 2 excluded
 Gradebook: 10 processed, 0 skipped, 2 excluded
 Rubric assessments: 25 processed, 0 skipped, 5 excluded
+Assignment submissions: 18 file(s) processed, 1 skipped, 4 excluded
+  12 file(s) were copied without content scrubbing and can still hold a name inside the document
 ```
 
 ### Summary Fields
@@ -182,5 +190,37 @@ The anonymization pipeline performs the following steps:
 5. Anonymizes the roster if present.
 6. Anonymizes the gradebook if present.
 7. Anonymizes rubric assessments if present.
-8. Writes all anonymized output to the `anonymized/` directory.
-9. Prints the consent filtering counts and the processed, skipped, and excluded counts for each artifact.
+8. Anonymizes Canvas assignment submission files if present (§8).
+9. Writes all anonymized output to the `anonymized/` directory.
+10. Prints the consent filtering counts and the processed, skipped, and excluded counts for each artifact.
+
+---
+
+## 8. Canvas Assignment Submissions
+
+For each `original/assignments/<id>_m<module>/submissions.zip`, the pipeline writes `anonymized/assignments/<id>_m<module>/submissions.zip` and unpacks it into `extracted/` beside it. The logic is ported from `sanitize_assignment` in palantir-util-public (`GAVEL/app/usecases/anonymize_assignment_submissions.py`).
+
+Each entry in the original zip is named `<lastname><firstname>_<canvas user id>_<attachment id>_<submitted filename>`. For each one:
+
+1. The Canvas user ID is read from the name. Files from students who did not consent are left out (`excluded`).
+2. The student's last name is removed from the submitted filename. The last name comes from the roster, or from `submissions.json` for a student the roster lacks.
+3. The `-N` and ` (N)` suffixes Canvas and browsers add to a repeated filename are removed.
+4. The file is renamed to `anon<anon id>anon_<anon id>_000000000_<filename>`, the anonymized roster's last and first name in lower case, the anonymous ID, and a placeholder for the attachment ID.
+5. `@author` lines in `.c`, `.h`, and `.java` files become `@author MASKED`. Every other file is copied byte for byte.
+
+A file is `skipped` when its name is not in the format above, or the student has no anonymous ID (not on the consent form, for example a student who dropped) or no known last name.
+
+**Files copied byte for byte are not scrubbed.** A PDF or document with the student's name typed inside still has it. The CLI and the Sanitize page report how many such files were written so they can be checked by hand.
+
+### Differences from palantir
+
+`tests/app/usecases/test_assignment_submissions_parity.py` compares GAVEL's output with a zip palantir produced and asserts each of these:
+
+| | palantir | GAVEL |
+|---|---|---|
+| `@author` in `.java` | Copied as is | Masked |
+| Suffix patterns | `-\d+.` also removes the character after the digits (`essay-2024x.pdf` becomes `essay..pdf`) | Only a number directly before a `.` is removed |
+| Last name in the filename | Cuts everything up to and including the first place the letters appear (`client.pdf` from a student named Li becomes `ent.pdf`) | Removes the name only where it is a word of its own, keeps the text before it, and removes every part of a hyphenated or spaced last name |
+| Student missing from the ID map | Stops with an error | File is skipped and counted |
+
+When two of one student's files end up with the same name, the later ones get `_2`, `_3` before the extension.

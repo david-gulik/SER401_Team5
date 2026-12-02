@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -135,8 +136,31 @@ class TestRunning:
             "Roster",
             "Gradebook",
             "Rubric assessments",
+            "Assignment submissions",
         ]
         assert rows[2][1:3] == ["2", "5"]
+        assert rows[5][1:] == ["—", "—", "None in original/"]
+
+    def test_results_count_assignment_submission_files(self, page, vm, workspace):
+        # Alvarez (9000) and Brooks (9001) are included in the NEW course; Fischer (9003) declined.
+        assignment = workspace / "courses" / NEW / "original" / "assignments" / "7216983_m1"
+        assignment.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(assignment / "submissions.zip", "w") as archive:
+            archive.writestr("AlvarezMarisol_9000_1_report.pdf", b"pdf")
+            archive.writestr("BrooksDevon_9001_2_Main.java", b"class Main {}")
+            archive.writestr("FischerHannah_9003_3_report.pdf", b"pdf")
+        vm.reload()
+        vm.select_course(NEW)
+
+        page.card.run_button.click()
+
+        rows = {row[0]: row for row in page.card.result_texts()}
+        assert rows["Assignment submissions"][1:] == [
+            "2",
+            "1",
+            "Files across 1 assignment; 1 file copied without content scrubbing, "
+            "check for names inside",
+        ]
 
     def test_rerun_asks_first_and_cancel_does_nothing(self, qapp, theme, vm, workspace):
         page = Page(theme, vm, confirm_answer=False)
