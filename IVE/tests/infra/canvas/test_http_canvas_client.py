@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
 from GAVEL.infra.canvas.http_canvas_client import CanvasApiConfig, HttpCanvasClient
+
+DATA_DIR = Path(__file__).resolve().parents[2] / "data"
+DOCS_DIR = Path(__file__).resolve().parents[3] / "docs"
 
 TEST_COURSE_ID = 101
 TEST_QUIZ_ID = 5
@@ -373,12 +378,16 @@ class TestFetchQuizStudentAnalysis:
         with (
             patch.object(client, "_post") as test_post,
             patch.object(client, "_poll_progress") as test_poll,
-            patch.object(client, "_get"),
+            patch.object(client, "_get") as test_get,
             patch.object(client, "_download") as test_download,
         ):
             test_post.return_value = {
                 "id": TEST_REPORT_ID,
                 "progress_url": "https://canvas.asu.edu/api/v1/progress/111",
+            }
+            test_get.return_value = {
+                "id": TEST_REPORT_ID,
+                "file": {"url": "https://canvas.asu.edu/files/123/download"},
             }
             test_download.return_value = TEST_CSV_BYTES
 
@@ -390,11 +399,15 @@ class TestFetchQuizStudentAnalysis:
         with (
             patch.object(client, "_post") as test_post,
             patch.object(client, "_poll_progress") as test_poll,
-            patch.object(client, "_get"),
+            patch.object(client, "_get") as test_get,
             patch.object(client, "_download") as test_download,
         ):
             test_post.return_value = {
                 "id": TEST_REPORT_ID,
+            }
+            test_get.return_value = {
+                "id": TEST_REPORT_ID,
+                "file": {"url": "https://canvas.asu.edu/files/123/download"},
             }
             test_download.return_value = TEST_CSV_BYTES
 
@@ -467,3 +480,300 @@ class TestFetchRubricAssessments:
                 f"/api/v1/courses/{TEST_COURSE_ID}/assignments/{TEST_ASSIGNMENT_ID}/submissions",
                 params={"include[]": "rubric_assessment", "per_page": 100},
             )
+
+
+class TestFetchRubricDefinition:
+    RUBRIC_ASSIGNMENT_FIXTURE = json.loads(
+        (DATA_DIR / "rubric_definition_fixture.json").read_text()
+    )
+    SCHEMA = json.loads((DOCS_DIR / "rubric_level_assessment_schema.json").read_text())
+
+    def test_requests_assignment_with_rubric_included(self, client: HttpCanvasClient) -> None:
+        with patch.object(client, "_get_json") as mock_get_json:
+            mock_get_json.return_value = self.RUBRIC_ASSIGNMENT_FIXTURE
+            client.fetch_rubric_definition(TEST_COURSE_ID, TEST_ASSIGNMENT_ID)
+            mock_get_json.assert_called_once_with(
+                f"/api/v1/courses/{TEST_COURSE_ID}/assignments/{TEST_ASSIGNMENT_ID}?include[]=rubric"
+            )
+
+    def test_returns_none_when_rubric_key_absent(self, client: HttpCanvasClient) -> None:
+        with patch.object(client, "_get_json") as mock_get_json:
+            mock_get_json.return_value = {"id": TEST_ASSIGNMENT_ID, "name": "No Rubric"}
+            result = client.fetch_rubric_definition(TEST_COURSE_ID, TEST_ASSIGNMENT_ID)
+            assert result is None
+
+    def test_returns_none_when_rubric_empty(self, client: HttpCanvasClient) -> None:
+        with patch.object(client, "_get_json") as mock_get_json:
+            mock_get_json.return_value = {"id": TEST_ASSIGNMENT_ID, "rubric": []}
+            result = client.fetch_rubric_definition(TEST_COURSE_ID, TEST_ASSIGNMENT_ID)
+            assert result is None
+
+    def test_parses_rubric_settings_and_criteria_from_fixture(
+        self, client: HttpCanvasClient
+    ) -> None:
+        with patch.object(client, "_get_json") as mock_get_json:
+            mock_get_json.return_value = self.RUBRIC_ASSIGNMENT_FIXTURE
+            result = client.fetch_rubric_definition(TEST_COURSE_ID, TEST_ASSIGNMENT_ID)
+
+        assert result is not None
+        assert result.rubric_id == "340525"
+        assert result.title == "ADJ Problem Set Rubric"
+        assert result.points_possible == 6.0
+        assert result.free_form_criterion_comments is False
+        assert len(result.criteria) == 2
+
+        first = result.criteria[0]
+        assert first.id == "340525_8699"
+        assert first.description == "Correctness"
+        assert first.points == 4.0
+        assert len(first.ratings) == 2
+        assert first.ratings[0].id == "340525_8699_r1"
+        assert first.ratings[0].points == 4.0
+
+    def test_recorded_fixture_output_conforms_to_schema(self, client: HttpCanvasClient) -> None:
+        """Downloaded rubric definitions must satisfy every field the base
+        rubric JSON schema requires (docs/rubric_definition_schema.json)."""
+        with patch.object(client, "_get_json") as mock_get_json:
+            mock_get_json.return_value = self.RUBRIC_ASSIGNMENT_FIXTURE
+            result = client.fetch_rubric_definition(TEST_COURSE_ID, TEST_ASSIGNMENT_ID)
+
+        assert result is not None
+
+        payload = {
+            "rubric_id": result.rubric_id,
+            "title": result.title,
+            "points_possible": result.points_possible,
+            "free_form_criterion_comments": result.free_form_criterion_comments,
+            "criteria": [
+                {
+                    "id": c.id,
+                    "description": c.description,
+                    "long_description": c.long_description,
+                    "points": c.points,
+                    "ratings": [
+                        {
+                            "id": r.id,
+                            "description": r.description,
+                            "long_description": r.long_description,
+                            "points": r.points,
+                        }
+                        for r in c.ratings
+                    ],
+                }
+                for c in result.criteria
+            ],
+        }
+
+        for field in self.SCHEMA["required"]:
+            assert field in payload
+
+        criterion_schema = self.SCHEMA["definitions"]["RubricCriterionDefinition"]
+        rating_schema = self.SCHEMA["definitions"]["RubricRating"]
+
+        assert payload["criteria"], "fixture must exercise at least one criterion"
+        for criterion in payload["criteria"]:
+            for field in criterion_schema["required"]:
+                assert field in criterion
+            for rating in criterion["ratings"]:
+                for field in rating_schema["required"]:
+                    assert field in rating
+
+
+class TestListAssignments:
+    def test_requests_assignments_with_rubric_included(self, client: HttpCanvasClient) -> None:
+        with patch.object(client, "_get_all_pages") as mock_pages:
+            mock_pages.return_value = []
+            client.list_assignments(TEST_COURSE_ID)
+            mock_pages.assert_called_once_with(
+                f"/api/v1/courses/{TEST_COURSE_ID}/assignments",
+                params={"per_page": 100, "include[]": "rubric"},
+            )
+
+    def test_has_rubric_true_when_rubric_array_present(self, client: HttpCanvasClient) -> None:
+        with patch.object(client, "_get_all_pages") as mock_pages:
+            mock_pages.return_value = [
+                {"id": 1, "name": "Has Rubric", "rubric": [{"id": "1", "description": "crit"}]},
+            ]
+            result = client.list_assignments(TEST_COURSE_ID)
+            assert result[0].has_rubric is True
+
+    def test_has_rubric_false_when_rubric_key_absent(self, client: HttpCanvasClient) -> None:
+        with patch.object(client, "_get_all_pages") as mock_pages:
+            mock_pages.return_value = [{"id": 1, "name": "No Rubric"}]
+            result = client.list_assignments(TEST_COURSE_ID)
+            assert result[0].has_rubric is False
+
+    def test_has_rubric_false_when_rubric_empty(self, client: HttpCanvasClient) -> None:
+        with patch.object(client, "_get_all_pages") as mock_pages:
+            mock_pages.return_value = [{"id": 1, "name": "Empty Rubric", "rubric": []}]
+            result = client.list_assignments(TEST_COURSE_ID)
+            assert result[0].has_rubric is False
+
+    def test_skips_entries_with_no_id(self, client: HttpCanvasClient) -> None:
+        with patch.object(client, "_get_all_pages") as mock_pages:
+            mock_pages.return_value = [{"name": "No ID"}, {"id": 2, "name": "Valid"}]
+            result = client.list_assignments(TEST_COURSE_ID)
+            assert len(result) == 1
+            assert result[0].id == 2
+
+    def test_due_date_and_points_read_with_utc_offset(self, client: HttpCanvasClient) -> None:
+        with patch.object(client, "_get_all_pages") as mock_pages:
+            mock_pages.return_value = [
+                {"id": 1, "name": "Due", "due_at": "2026-09-15T06:59:59Z", "points_possible": 30},
+            ]
+            result = client.list_assignments(TEST_COURSE_ID)
+            assert result[0].due_at == "2026-09-15T06:59:59+00:00"
+            assert result[0].points_possible == 30.0
+
+    def test_no_due_date_stays_none(self, client: HttpCanvasClient) -> None:
+        with patch.object(client, "_get_all_pages") as mock_pages:
+            mock_pages.return_value = [
+                {"id": 1, "name": "Undated", "due_at": None, "points_possible": None},
+            ]
+            result = client.list_assignments(TEST_COURSE_ID)
+            assert result[0].due_at is None
+            assert result[0].points_possible is None
+
+    def test_every_canvas_field_is_read(self, client: HttpCanvasClient) -> None:
+        with patch.object(client, "_get_all_pages") as mock_pages:
+            mock_pages.return_value = [
+                {
+                    "id": 1,
+                    "name": "Mod 4",
+                    "unlock_at": "2026-09-01T07:00:00Z",
+                    "lock_at": "2026-09-22T06:59:59Z",
+                    "has_overrides": True,
+                    "submission_types": ["online_upload", "external_tool"],
+                    "assignment_group_id": 55,
+                    "published": True,
+                    "omit_from_final_grade": False,
+                    "grading_type": "points",
+                },
+            ]
+            a = client.list_assignments(TEST_COURSE_ID)[0]
+            assert a.unlock_at == "2026-09-01T07:00:00+00:00"
+            assert a.lock_at == "2026-09-22T06:59:59+00:00"
+            assert a.has_overrides is True
+            assert a.submission_types == ("online_upload", "external_tool")
+            assert a.assignment_group_id == 55
+            assert a.published is True
+            assert a.omit_from_final_grade is False
+            assert a.grading_type == "points"
+
+    def test_missing_canvas_fields_stay_none(self, client: HttpCanvasClient) -> None:
+        with patch.object(client, "_get_all_pages") as mock_pages:
+            mock_pages.return_value = [{"id": 1, "name": "Bare"}]
+            a = client.list_assignments(TEST_COURSE_ID)[0]
+            assert a.unlock_at is None and a.lock_at is None
+            assert a.has_overrides is None
+            assert a.submission_types is None
+            assert a.published is None
+
+
+class TestListQuizzes:
+    def test_every_canvas_field_is_read(self, client: HttpCanvasClient) -> None:
+        with patch.object(client, "_get_all_pages") as mock_pages:
+            mock_pages.return_value = [
+                {
+                    "id": 5,
+                    "title": "Quiz 1",
+                    "unlock_at": "2026-09-14T07:00:00Z",
+                    "lock_at": None,
+                    "quiz_type": "assignment",
+                    "assignment_id": 9001,
+                    "allowed_attempts": -1,
+                    "time_limit": 30,
+                    "question_count": 12,
+                    "published": True,
+                },
+            ]
+            q = client.list_quizzes(TEST_COURSE_ID)[0]
+            assert q.unlock_at == "2026-09-14T07:00:00+00:00"
+            assert q.lock_at is None
+            assert q.quiz_type == "assignment"
+            assert q.assignment_id == 9001
+            assert q.allowed_attempts == -1
+            assert q.time_limit == 30
+            assert q.question_count == 12
+            assert q.published is True
+
+    def test_due_date_and_points_read_with_utc_offset(self, client: HttpCanvasClient) -> None:
+        with patch.object(client, "_get_all_pages") as mock_pages:
+            mock_pages.return_value = [
+                {
+                    "id": 5,
+                    "title": "Quiz 1",
+                    "due_at": "2026-09-20T23:59:00-07:00",
+                    "points_possible": 10.5,
+                },
+            ]
+            result = client.list_quizzes(TEST_COURSE_ID)
+            assert result[0].name == "Quiz 1"
+            assert result[0].due_at == "2026-09-21T06:59:00+00:00"
+            assert result[0].points_possible == 10.5
+
+    def test_no_due_date_stays_none(self, client: HttpCanvasClient) -> None:
+        with patch.object(client, "_get_all_pages") as mock_pages:
+            mock_pages.return_value = [{"id": 5, "title": "Practice"}]
+            result = client.list_quizzes(TEST_COURSE_ID)
+            assert result[0].due_at is None
+            assert result[0].points_possible is None
+
+
+COURSE_JSON = {
+    "id": TEST_COURSE_ID,
+    "name": "SER 222",
+    "course_code": "SER222",
+    "time_zone": "America/Phoenix",
+    "start_at": "2026-08-20T07:00:00Z",
+    "end_at": None,
+}
+
+
+class TestCourseFields:
+    def test_list_courses_reads_time_zone_and_dates(self, client: HttpCanvasClient) -> None:
+        with patch.object(client, "_get_all_pages", return_value=[COURSE_JSON]):
+            course = client.list_courses()[0]
+        assert course.time_zone == "America/Phoenix"
+        assert course.start_at == "2026-08-20T07:00:00+00:00"
+        assert course.end_at is None
+
+    def test_fetch_course_data_reads_course_and_module_fields(
+        self, client: HttpCanvasClient
+    ) -> None:
+        modules_json = [
+            {"id": 1, "name": "Module 1", "position": 1, "unlock_at": "2026-08-24T07:00:00Z"},
+            {"id": 2, "name": "Module 2"},
+        ]
+        with (
+            patch.object(client, "_get_json", return_value=COURSE_JSON),
+            patch.object(client, "_get_all_pages", return_value=modules_json),
+        ):
+            data = client.fetch_course_data(TEST_COURSE_ID)
+        assert data.course.time_zone == "America/Phoenix"
+        assert data.modules[0].position == 1
+        assert data.modules[0].unlock_at == "2026-08-24T07:00:00+00:00"
+        assert data.modules[1].position is None
+        assert data.modules[1].unlock_at is None
+
+
+def test_fetch_course_data_reads_every_page_of_modules():
+    """Canvas pages modules 10 at a time by default; all of them must be kept."""
+    modules_base = f"https://canvas.example.com/api/v1/courses/{TEST_COURSE_ID}/modules"
+    session = FakeSession(
+        [
+            FakeResponse(json_data=COURSE_JSON),
+            FakeResponse(
+                json_data=[{"id": i, "name": f"Module {i}"} for i in range(1, 11)],
+                headers={"Link": f'<{modules_base}?page=2&per_page=100>; rel="next"'},
+            ),
+            FakeResponse(json_data=[{"id": 11, "name": "Module 11"}]),
+        ]
+    )
+
+    data = make_client(session).fetch_course_data(TEST_COURSE_ID)
+
+    assert [m.id for m in data.modules] == list(range(1, 12))
+    assert session.calls[1]["url"] == modules_base
+    assert session.calls[1]["params"] == {"per_page": 100}
+    assert session.calls[2]["url"] == f"{modules_base}?page=2&per_page=100"

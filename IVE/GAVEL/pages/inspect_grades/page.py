@@ -1,0 +1,40 @@
+from __future__ import annotations
+
+from PyQt6.QtWidgets import QVBoxLayout
+
+from GAVEL.app_context import AppContext
+from GAVEL.core.base_page import BasePage
+from GAVEL.core.page_registry import PageRegistry, PageSpec
+from GAVEL.pages.inspect_grades.tabs import InspectGradesTab
+from GAVEL.pages.inspect_grades.viewmodel import InspectGradesViewModel
+
+
+class InspectGradesPage(BasePage):
+    page_id = "inspect_grades"
+    title = "Inspect Grades"
+
+    def __init__(self, ctx: AppContext) -> None:
+        super().__init__()
+
+        viewmodel = InspectGradesViewModel(dataset_readers=ctx.services.dataset_readers)
+
+        tab = InspectGradesTab(ctx.theme, viewmodel)
+        # Pages are built the first time they open, so read the current pick as well.
+        ctx.active_course.changed.connect(tab.set_course)
+        tab.set_course(ctx.active_course.course)
+
+        root = QVBoxLayout(self)
+        root.addWidget(tab)
+
+
+PageRegistry.get().register(
+    PageSpec(
+        page_id=InspectGradesPage.page_id,
+        title=InspectGradesPage.title,
+        icon_text="📋",
+        factory=lambda ctx: InspectGradesPage(ctx),
+        order=50,
+        group="Verification",
+        uses_active_course=True,
+    )
+)

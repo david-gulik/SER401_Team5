@@ -9,6 +9,7 @@ from urllib.parse import urlencode
 import requests
 
 from GAVEL.app.dtos.roster import ClassSection, TermInfo
+from GAVEL.infra.http_logging import log_http_calls
 
 logger = logging.getLogger(__name__)
 
@@ -92,9 +93,8 @@ class ServiceAuthTokenProvider:
         try:
             driver.get(self._config.redirect_uri)
 
-            print(
-                f"[AUTH] Browser opened. Complete CAS login and Duo MFA.\n"
-                f"[AUTH] Waiting up to {self._mfa_timeout}s..."
+            logger.info(
+                f"Browser opened. Complete CAS login and Duo MFA (timeout: {self._mfa_timeout}s)."
             )
 
             deadline = time.time() + self._mfa_timeout
@@ -109,26 +109,26 @@ class ServiceAuthTokenProvider:
 
                 if current != last_printed_url:
                     display = current[:120] + ("..." if len(current) > 120 else "")
-                    print(f"[AUTH] Current URL: {display}")
+                    logger.info(f"Current URL: {display}")
                     last_printed_url = current
 
                 if catalog_domain in current:
                     token = self._read_session_storage(driver, SS_TOKEN_KEY)
                     if token:
-                        print("[AUTH] Token found in sessionStorage.")
+                        logger.info("Token found in sessionStorage.")
                         break
 
                     for _ in range(5):
                         time.sleep(1)
                         token = self._read_session_storage(driver, SS_TOKEN_KEY)
                         if token:
-                            print("[AUTH] Token found in sessionStorage.")
+                            logger.info("Token found in sessionStorage.")
                             break
 
                     if token:
                         break
 
-                    print("[AUTH] No token yet. Triggering OAuth flow...")
+                    logger.info("No token yet. Triggering OAuth flow...")
                     token = self._trigger_oauth_flow(driver, deadline)
                     break
 
@@ -181,7 +181,7 @@ class ServiceAuthTokenProvider:
         }
         allow_url = f"{self._config.active_allow_url}?{_urlencode(allow_params)}"
 
-        print("[AUTH] Navigating to serviceauth allow endpoint...")
+        logger.info("Navigating to serviceauth allow endpoint...")
         driver.get(allow_url)
 
         last_printed = ""
@@ -193,12 +193,12 @@ class ServiceAuthTokenProvider:
 
             if current != last_printed:
                 display = current[:120] + ("..." if len(current) > 120 else "")
-                print(f"[AUTH] Current URL: {display}")
+                logger.info(f"Current URL: {display}")
                 last_printed = current
 
             token = self._read_session_storage(driver, SS_TOKEN_KEY)
             if token:
-                print("[AUTH] Token acquired after OAuth redirect.")
+                logger.info("Token acquired after OAuth redirect.")
                 return token
 
             time.sleep(1)
@@ -227,6 +227,12 @@ class ServiceAuthTokenProvider:
 
 class ManualTokenProvider:
     """Token provider that accepts a pre-existing Bearer token."""
+
+    # Shown when the catalog API rejects the token; this provider cannot get a new one.
+    expired_hint = (
+        "ROSTER_TOKEN in .env has expired or is not valid. Remove it to sign in "
+        "through the browser instead, or replace it with a new token."
+    )
 
     def __init__(self, token: str):
         self._token = token
@@ -258,6 +264,7 @@ class CatalogApiClassResolver:
         self._token_provider = token_provider or ServiceAuthTokenProvider()
         self._http_timeout = http_timeout
         self._session = requests.Session()
+        log_http_calls(self._session)
         self._session.headers["User-Agent"] = (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
         )
@@ -326,9 +333,19 @@ class CatalogApiClassResolver:
 
         if response.status_code == 401:
             logger.info("Got 401, refreshing token and retrying.")
+            # A provider that caches its login would hand the same expired
+            # token straight back; tell it to sign in again first.
+            invalidate = getattr(self._token_provider, "invalidate", None)
+            if callable(invalidate):
+                invalidate()
             self._token = None
             self._ensure_token()
             response = self._session.get(url, timeout=self._http_timeout)
+
+        if response.status_code == 401:
+            self._token = None
+            hint = getattr(self._token_provider, "expired_hint", "Sign in to ASU again and retry.")
+            raise RuntimeError(f"The ASU catalog rejected the login token (HTTP 401). {hint}")
 
         if response.status_code != 200:
             raise RuntimeError(
@@ -351,7 +368,7 @@ class CatalogApiClassResolver:
                     title=str(clas.get("COURSETITLELONG", clas.get("DESCR", ""))),
                     instructor=str(clas.get("INSTRUCTORSLIST", "")),
                     days_times=str(clas.get("DAYSTIMES", "")),
-                    session=str(clas.get("SESSIONCODE", "")),
+                    session=str(clas.get("SESSIONCODE", "")).strip(),
                     campus=str(clas.get("CAMPUS", "")),
                     seats_open=int(clas.get("ENRLCAP", 0)) - int(clas.get("ENRLTOT", 0)),
                     component=str(clas.get("COMPONENTPRIMARY", "")),

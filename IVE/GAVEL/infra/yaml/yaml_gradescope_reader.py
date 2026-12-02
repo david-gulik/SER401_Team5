@@ -1,16 +1,15 @@
 from pathlib import Path
 
-import yaml
-
 from GAVEL.app.dtos.gradescope import GradescopeSubmission, GradescopeSubmitter, GradescopeTestScore
 from GAVEL.app.ports.gradescope_reader import GradescopeReader
+from GAVEL.infra.yaml.gradescope_metadata import load_gradescope_metadata
 
 
 class YamlGradescopeReader(GradescopeReader):
     """Prototype reader for Gradescope YAML exports."""
 
     def read(self, path: Path) -> list[GradescopeSubmission]:
-        data = yaml.safe_load(path.read_text())
+        data = load_gradescope_metadata(path)
 
         submissions = []
 
@@ -30,7 +29,7 @@ class YamlGradescopeReader(GradescopeReader):
                     max_score=test.get("max_score"),
                     number=test.get("number"),
                 )
-                for test in submission_obj[":results"]["tests"]
+                for test in submission_obj.get(":results", {}).get("tests", [])
             ]
 
             submissions.append(
@@ -39,6 +38,7 @@ class YamlGradescopeReader(GradescopeReader):
                     submitter=submitter,
                     created_at=submission_obj[":created_at"],
                     tests=tests,
+                    output=submission_obj.get(":results", {}).get("output"),
                 )
             )
 

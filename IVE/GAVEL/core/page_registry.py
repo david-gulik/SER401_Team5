@@ -8,6 +8,9 @@ from PyQt6.QtWidgets import QWidget
 
 from GAVEL.app_context import AppContext
 
+# Sidebar sections, top to bottom; each name is also the heading drawn above its pages.
+GROUP_ORDER: tuple[str, ...] = ("General", "Preparation", "Verification", "Analysis")
+
 
 @dataclass(frozen=True)
 class PageSpec:
@@ -18,6 +21,9 @@ class PageSpec:
     order: int = 100
     group: str = "General"
     icon_path: Path | None = None
+    # The page works on the course picked in the status bar (see ActiveCourse): the
+    # shell shows the course chip on it, and a "choose a course" card until one is picked.
+    uses_active_course: bool = False
 
 
 class PageRegistry:
@@ -38,7 +44,18 @@ class PageRegistry:
         self._pages[spec.page_id] = spec
 
     def list_pages(self) -> list[PageSpec]:
-        return sorted(self._pages.values(), key=lambda p: (p.group, p.order))
+        """Pages in sidebar order: by group (see GROUP_ORDER), then by order within a group."""
+        return sorted(
+            self._pages.values(),
+            key=lambda p: (_group_rank(p.group), p.group, p.order),
+        )
 
     def get_page(self, page_id: str) -> PageSpec:
         return self._pages[page_id]
+
+
+def _group_rank(group: str) -> int:
+    try:
+        return GROUP_ORDER.index(group)
+    except ValueError:
+        return len(GROUP_ORDER)

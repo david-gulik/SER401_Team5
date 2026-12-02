@@ -7,9 +7,11 @@ from GAVEL.app.dtos.canvas_course import (
     CanvasCourse,
     CanvasCourseData,
     CanvasQuiz,
+    CanvasSubmission,
 )
 from GAVEL.app.dtos.canvas_gradebook import CanvasGradebook
 from GAVEL.app.dtos.rubric_assessment import RubricAssessment
+from GAVEL.app.dtos.rubric_definition import RubricDefinition
 
 
 class CanvasClient(ABC):
@@ -36,7 +38,7 @@ class CanvasClient(ABC):
     @abstractmethod
     def fetch_quiz_student_analysis(self, course_id: int, quiz_id: int) -> bytes:
         """Retrieve the student analysis report
-        for a Canvas quiz consent form."""
+        for a Canvas quiz."""
         raise NotImplementedError
 
     @abstractmethod
@@ -55,3 +57,29 @@ class CanvasClient(ABC):
     ) -> list[RubricAssessment]:
         """Retrieve rubric assessments for a Canvas assignment."""
         raise NotImplementedError
+
+    @abstractmethod
+    def fetch_rubric_definition(
+        self, course_id: int, assignment_id: int
+    ) -> RubricDefinition | None:
+        """Retrieve the rubric definition (criteria, rating tiers, and point values)
+        associated with a Canvas assignment. Returns None if the assignment has no
+        associated rubric."""
+        raise NotImplementedError
+
+    @abstractmethod
+    def list_assignment_submissions(
+        self, course_id: int, assignment_id: int
+    ) -> list[CanvasSubmission]:
+        """List every student's current submission to a Canvas assignment
+        with its file attachments."""
+        raise NotImplementedError
+
+    @abstractmethod
+    def fetch_attachment_bytes(self, url: str) -> bytes:
+        """Download one submission attachment's file content."""
+        raise NotImplementedError
+
+
+class QuizReportUnavailableError(RuntimeError):
+    """Raised when Canvas cannot provide a student-analysis report for a quiz."""

@@ -11,13 +11,21 @@ omit = [
 ]
 
 [tool.coverage.report]
-fail_under = 10
+# Ratchet: keep just below actual coverage so regressions fail CI.
+# Raise as coverage improves.
+fail_under = 21
 
 [tool.ruff]
 target-version = "py311"
 line-length = 100
+# Autograders under GAVEL/autograders are the sponsor's code, kept exactly as received.
+extend-exclude = ["GAVEL/autograders"]
 
 [tool.ruff.lint]
+# Preview is on only so PLW1514 can be selected. explicit-preview-rules keeps
+# the prefixes below from pulling in any other preview rules.
+preview = true
+explicit-preview-rules = true
 select = [
     "E",   # pycodestyle errors
     "W",   # pycodestyle warnings
@@ -26,6 +34,7 @@ select = [
     "B",   # flake8-bugbear
     "C4",  # flake8-comprehensions
     "UP",  # pyupgrade
+    "PLW1514",  # file I/O without an explicit encoding (Windows defaults to cp1252)
 ]
 ignore = [
     "E501",

@@ -24,7 +24,7 @@ class DownloadPage(BasePage):
 
         env_dir = (os.getenv("DEFAULT_OUTPUT_DIR") or "").strip()
         output_dir = Path(env_dir).expanduser() if env_dir else Path.home() / "Downloads" / "GAVEL"
-        roster_configured = ctx.services.roster_client is not None
+        roster_configured = ctx.services.roster_client.is_configured
 
         vm = DownloadViewModel(
             roster_client=ctx.services.roster_client,
@@ -32,6 +32,7 @@ class DownloadPage(BasePage):
             default_output_dir=output_dir,
             logger=ctx.logger,
             roster_configured=roster_configured,
+            asu_browser=ctx.services.asu_browser,
         )
 
         tab = DownloadTab(ctx.theme, vm)
@@ -47,7 +48,7 @@ PageRegistry.get().register(
         icon_text="📚",
         factory=lambda ctx: DownloadPage(ctx),
         order=30,
-        group="Integrations",
-        icon_path=_ICONS_DIR / "home.svg",
+        group="Preparation",
+        icon_path=_ICONS_DIR / "get-app.svg",
     )
 )
