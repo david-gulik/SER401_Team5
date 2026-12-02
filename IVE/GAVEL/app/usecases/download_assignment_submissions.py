@@ -22,6 +22,9 @@ from GAVEL.app.workspace.recording import guard_not_downloaded, note_assignment,
 
 log = logging.getLogger(__name__)
 
+# The earliest time a zip entry can hold.
+_ENTRY_TIME = (1980, 1, 1, 0, 0, 0)
+
 
 def build_submission_filename(
     sortable_name: str, user_id: int, attachment_id: int, filename: str
@@ -122,7 +125,11 @@ class DownloadAssignmentSubmissionsUseCase:
         target_folder.path.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as archive:
             for name, _submission, _attachment, content in entries:
-                archive.writestr(name, content)
+                # A fixed entry time, so the same files always make the same zip
+                # and a download of unchanged submissions keeps its recorded hash.
+                info = zipfile.ZipInfo(name, date_time=_ENTRY_TIME)
+                info.compress_type = zipfile.ZIP_DEFLATED
+                archive.writestr(info, content)
 
         _extract(zip_path, target_folder.submissions_extracted_dir)
 

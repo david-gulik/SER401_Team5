@@ -4,8 +4,8 @@ The Canvas, roster and Gradescope fakes here serve fixed files from
 ``tests/data``, so a download can run from start to finish with no login, no
 network and no student data. The course has one of everything a download can
 meet: a quiz with no report, an assignment with no rubric, an assignment whose
-name has no module, a Gradescope export that matches no module, and an
-autograder.
+name has no module, an assignment that takes file uploads, a Gradescope export
+that matches no module, and an autograder.
 """
 
 from __future__ import annotations
@@ -19,10 +19,12 @@ from pathlib import Path
 
 from GAVEL.app.dtos.canvas_course import (
     CanvasAssignment,
+    CanvasAttachment,
     CanvasCourse,
     CanvasCourseData,
     CanvasModule,
     CanvasQuiz,
+    CanvasSubmission,
 )
 from GAVEL.app.dtos.roster import ClassSection, TermInfo
 from GAVEL.app.dtos.rubric_assessment import RubricAssessment
@@ -72,7 +74,13 @@ PROGRAMMING = CanvasAssignment(
     due_at="2026-09-14T06:59:00+00:00",
     points_possible=26.0,
 )
-PROBLEM_SET = CanvasAssignment(id=7216983, name="Module 4: ADJ Problem Set", points_possible=30.0)
+# Students upload their work to Canvas, so a submissions download saves it.
+PROBLEM_SET = CanvasAssignment(
+    id=7216983,
+    name="Module 4: ADJ Problem Set",
+    points_possible=30.0,
+    submission_types=("online_upload",),
+)
 # No rubric attached: a rubric download skips it.
 FINAL_EXAM = CanvasAssignment(id=7216990, name="Final Exam", has_rubric=False)
 # No module in the name, so its folder is the id alone. Canvas lists it as
@@ -80,6 +88,34 @@ FINAL_EXAM = CanvasAssignment(id=7216990, name="Final Exam", has_rubric=False)
 CAIRN = CanvasAssignment(id=7217000, name="Cairn")
 ASSIGNMENTS = (PROGRAMMING, PROBLEM_SET, FINAL_EXAM, CAIRN)
 ASSIGNMENTS_WITH_RUBRIC = tuple(a for a in ASSIGNMENTS if a.has_rubric)
+
+# What students uploaded to ``PROBLEM_SET``, and the file behind each attachment url.
+PROBLEM_SET_SUBMISSIONS = (
+    CanvasSubmission(
+        user_id=8001,
+        sortable_name="One, Student",
+        late=False,
+        attachments=(
+            CanvasAttachment(id=50001, display_name="adj.pdf", url="https://files/50001"),
+            CanvasAttachment(id=50002, display_name="notes.txt", url="https://files/50002"),
+        ),
+    ),
+    CanvasSubmission(
+        user_id=8002,
+        sortable_name="Two, Student",
+        late=True,
+        attachments=(
+            CanvasAttachment(id=50003, display_name="adj.pdf", url="https://files/50003"),
+        ),
+    ),
+    # Submitted nothing.
+    CanvasSubmission(user_id=8003, sortable_name="Three, Student", late=False),
+)
+ATTACHMENT_FILES = {
+    "https://files/50001": b"%PDF student one",
+    "https://files/50002": b"student one notes",
+    "https://files/50003": b"%PDF student two",
+}
 
 # The day the fake Gradescope download happens; only used to name an autograder
 # that clashes with a stored one.
@@ -179,6 +215,19 @@ class CourseCanvasClient(FakeCanvasClient):
     ) -> RubricDefinition | None:
         self._require_course(course_id)
         return None if assignment_id == CAIRN.id else self._definition
+
+    def list_assignment_submissions(
+        self, course_id: int, assignment_id: int
+    ) -> list[CanvasSubmission]:
+        self._require_course(course_id)
+        if assignment_id not in {a.id for a in ASSIGNMENTS}:
+            raise RuntimeError(f"Canvas has no assignment {assignment_id}")
+        return list(PROBLEM_SET_SUBMISSIONS) if assignment_id == PROBLEM_SET.id else []
+
+    def fetch_attachment_bytes(self, url: str) -> bytes:
+        if url not in ATTACHMENT_FILES:
+            raise RuntimeError(f"Canvas has no file at {url}")
+        return ATTACHMENT_FILES[url]
 
 
 def course_roster_client() -> FakeRosterClient:
