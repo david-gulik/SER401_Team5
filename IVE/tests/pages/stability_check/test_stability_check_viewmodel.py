@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 import pytest
 
 from GAVEL.app.dtos.stability import StabilityState
+from GAVEL.app.workspace.recording import record
 from GAVEL.app.workspace.stability_reports import StabilityReportStore
 from GAVEL.bootstrap import build_dataset_readers
 from GAVEL.core.background import run_now
@@ -88,6 +90,26 @@ def test_a_module_lists_its_folders_and_the_course_zips(qapp, workspace, course)
     vm.select_module(3)
 
     assert [a.name for a in vm.state.autograders] == ["zipped_grader"]
+    assert vm.state.autograders_unmatched, "nothing recorded says which module the zip is for"
+
+
+def test_a_module_lists_only_the_zips_downloaded_for_it(qapp, workspace, course):
+    root = workspace.course_autograders_dir(course.key)
+    record(course, "autograder", root / "zipped_grader.zip", label="Module 3: Shell")
+    shutil.copy(root / "zipped_grader.zip", root / "scheduler.zip")
+    record(course, "autograder", root / "scheduler.zip", label="Module 9: Scheduler")
+    vm = _viewmodel(workspace)
+    vm.select_course(course)
+
+    vm.select_module(9)
+
+    assert [a.name for a in vm.state.autograders] == ["folder_grader", "scheduler"]
+    assert not vm.state.autograders_unmatched
+
+    vm.select_module(3)
+
+    assert [a.name for a in vm.state.autograders] == ["zipped_grader"]
+    assert not vm.state.autograders_unmatched
 
 
 def test_picking_everything_enables_the_run_and_the_estimate(ready):

@@ -57,6 +57,7 @@ from GAVEL.app.workspace.layout import (
     SUBMISSIONS_DIR,
     CourseFolder,
     CourseKey,
+    DataTree,
 )
 from GAVEL.app.workspace.manifest import load_consent_overrides
 from GAVEL.app.workspace.recording import hash_sources, note_anonymization
@@ -175,6 +176,10 @@ class _FailureLog:
     def failed(self, path: Path) -> bool:
         return path in self.failed_inputs
 
+    def failed_under(self, folder: Path) -> bool:
+        """Some input inside ``folder`` failed."""
+        return any(folder in path.parents for path in self.failed_inputs)
+
 
 class AnonymizeCourseDatasetUseCase:
     def __init__(
@@ -234,7 +239,13 @@ class AnonymizeCourseDatasetUseCase:
         rubric_files = sorted(assignments_dir.rglob("rubric_assessments.json"))
         rubric_definition_files = [p.parent / RUBRIC_DEFINITION_FILE for p in rubric_files]
         # The files students uploaded to a Canvas assignment, one zip per assignment folder.
-        submission_zips = sorted(assignments_dir.glob(f"*/{ASSIGNMENT_SUBMISSIONS_FILE}"))
+        canvas_submission_zips = sorted(assignments_dir.glob(f"*/{ASSIGNMENT_SUBMISSIONS_FILE}"))
+
+        # A module's Gradescope export is tracked by its zip, which stands for
+        # everything extracted from it.
+        submission_zips = [
+            module.zip_path for module in DataTree(original_dir).list_module_submissions()
+        ]
 
         course_folder = _course_folder(request.snapshot_dir)
         inputs = [
@@ -245,6 +256,7 @@ class AnonymizeCourseDatasetUseCase:
                 gradebook_path,
                 *rubric_files,
                 *rubric_definition_files,
+                *canvas_submission_zips,
                 *submission_zips,
             )
             if path.exists()
@@ -405,9 +417,9 @@ class AnonymizeCourseDatasetUseCase:
         rubric_processed = sum(len(result.assessments) for result in rubric_results)
 
         submission_results: list[AnonymizeAssignmentSubmissionsResult] = []
-        if submission_zips:
+        if canvas_submission_zips:
             last_names = _last_names_by_canvas_id(roster_students or (), sis_to_canvas)
-        for zip_path in submission_zips:
+        for zip_path in canvas_submission_zips:
             assignment_output_dir = output_dir / "assignments" / zip_path.parent.name
             submission_result = failures.attempt(
                 self._anonymize_assignment_submissions_use_case.execute,
@@ -445,11 +457,13 @@ class AnonymizeCourseDatasetUseCase:
 
         if course_folder is not None:
             # A failed input keeps no recorded hash, so the course reads as
-            # out of date instead of claiming a copy it does not have.
+            # out of date instead of claiming a copy it does not have. For a
+            # module's export that is a failure anywhere inside the module.
             written = tuple(
                 source
                 for source, path in zip(sources, inputs, strict=True)
                 if not failures.failed(path)
+                and not (path in submission_zips and failures.failed_under(path.parent))
             )
             note_anonymization(course_folder, written, consent_overrides=overrides)
 
@@ -678,6 +692,9 @@ class AnonymizeCourseDatasetUseCase:
 
             extracted_dir = metadata_path.parent
             module_dir = submissions_dir / metadata_path.relative_to(submissions_dir).parts[0]
+            # Made even when no student in the module consented, so the module
+            # reads as anonymized and not as still waiting for a run.
+            (output_dir / module_dir.name).mkdir(parents=True, exist_ok=True)
 
             for submission in submissions:
                 try:

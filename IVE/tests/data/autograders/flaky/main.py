@@ -24,14 +24,27 @@ print("negatives test " + ("failed" if fails else "passed"))
 
 results = {
     "tests": [
-        {"name": "Adds two numbers", "score": 2.0, "max_score": 2.0, "output": "ok"},
+        {
+            "name": "Adds two numbers",
+            "number": "1.1",
+            "score": 2.0,
+            "max_score": 2.0,
+            "output": "ok",
+        },
         {
             "name": "Handles negatives",
+            "number": "1.2",
             "score": 0.0 if fails else 2.0,
             "max_score": 2.0,
             "output": "expected -3, got -2" if fails else "ok",
         },
-        {"name": "Prints the total", "score": 1.0, "max_score": 1.0, "output": "ok"},
+        {
+            "name": "Prints the total",
+            "number": "2.1",
+            "score": 1.0,
+            "max_score": 1.0,
+            "output": "ok",
+        },
     ]
 }
 Path("results").mkdir(exist_ok=True)

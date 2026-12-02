@@ -18,6 +18,8 @@ from GAVEL.app.workspace.layout import (
     ORIGINAL_DIR,
     ROSTER_FILE,
     RUBRIC_ASSESSMENTS_FILE,
+    SUBMISSIONS_DIR,
+    SUBMISSIONS_FILE,
     CourseFolder,
     Workspace,
 )
@@ -30,7 +32,8 @@ from GAVEL.app.workspace.manifest import (
 from GAVEL.app.workspace.recording import sha256_of
 
 # The files the anonymizer reads from original/ and writes to anonymized/,
-# besides one rubric_assessments.json and one submissions.zip per assignment folder.
+# besides one rubric_assessments.json and one submissions.zip per assignment folder
+# and one Gradescope export per module.
 _TOP_LEVEL_FILES = (CONSENT_FORM_FILE, ROSTER_FILE, GRADEBOOK_FILE)
 
 
@@ -64,7 +67,7 @@ class ListWorkspaceCoursesUseCase:
         return CourseSummary(
             key=folder.key,
             path=folder.path,
-            files=_tracked_files(folder, manifest.anonymization if manifest else None),
+            files=_tracked_files(folder, manifest),
             consent=consent,
             consent_unreadable=unreadable,
             canvas_course_name=manifest.canvas_course_name if manifest else None,
@@ -84,8 +87,9 @@ class ListWorkspaceCoursesUseCase:
 
 
 def _tracked_files(
-    folder: CourseFolder, anonymization: AnonymizationEntry | None
+    folder: CourseFolder, manifest: CourseManifest | None
 ) -> tuple[TrackedFile, ...]:
+    anonymization = manifest.anonymization if manifest else None
     original, anonymized = folder.original, folder.anonymized
     rubric_paths = sorted(
         {
@@ -103,10 +107,77 @@ def _tracked_files(
             if assignment.submissions_zip.is_file()
         }
     )
-    return tuple(
+    files = tuple(
         _tracked_file(original.root / path, anonymized.root / path, path, anonymization)
         for path in (*_TOP_LEVEL_FILES, *rubric_paths, *submission_paths)
     )
+    return (*files, *_tracked_submissions(folder, manifest))
+
+
+def _tracked_submissions(
+    folder: CourseFolder, manifest: CourseManifest | None
+) -> tuple[TrackedFile, ...]:
+    """One entry per module of Gradescope submissions, e.g. ``gradescope_submissions/m1/``.
+
+    The original side is the module's export zip and the anonymized side is the
+    module's folder of anonymized submissions. An anonymized folder with no
+    export zip is listed only when the last run recorded one for it, which
+    means the export was deleted since.
+    """
+    anonymization = manifest.anonymization if manifest else None
+    exports = {
+        module.module_number: module.zip_path
+        for module in folder.original.list_module_submissions()
+        if module.zip_path.is_file()
+    }
+    copies = {
+        module.module_number: module.path for module in folder.anonymized.list_module_submissions()
+    }
+    tracked = []
+    for number in sorted(exports.keys() | copies.keys()):
+        zip_relative = f"{ORIGINAL_DIR}/{SUBMISSIONS_DIR}/m{number}/{SUBMISSIONS_FILE}"
+        recorded = anonymization.source(zip_relative) if anonymization else None
+        if number not in exports and recorded is None:
+            continue
+        original_at = _modified_at(exports[number]) if number in exports else None
+        tracked.append(
+            TrackedFile(
+                path=f"{SUBMISSIONS_DIR}/m{number}/",
+                original_at=original_at,
+                anonymized_at=_folder_modified_at(copies[number]) if number in copies else None,
+                original_sha256=_export_sha256(manifest, zip_relative, original_at),
+                anonymized_from_sha256=recorded.sha256 if recorded else None,
+            )
+        )
+    return tuple(tracked)
+
+
+def _export_sha256(
+    manifest: CourseManifest | None, zip_relative: str, modified_at: datetime | None
+) -> str | None:
+    """The hash of a module's export zip as it is now, without reading the zip.
+
+    Exports can be large and the course list is built on the UI thread, so the
+    hash is the one the download recorded in the manifest. A zip with no
+    download record (one copied in by hand) counts as unchanged while it has
+    not been modified since the last anonymization.
+    """
+    if manifest is None or modified_at is None:
+        return None
+    downloaded = manifest.artifact(zip_relative)
+    if downloaded is not None:
+        return downloaded.sha256
+    anonymization = manifest.anonymization
+    recorded = anonymization.source(zip_relative) if anonymization else None
+    if anonymization is None or recorded is None:
+        return None
+    try:
+        ran_at = datetime.fromisoformat(anonymization.anonymized_at).astimezone()
+    except ValueError:
+        return None
+    # The run's time is kept to the second.
+    unchanged = modified_at.astimezone().replace(microsecond=0) <= ran_at
+    return recorded.sha256 if unchanged else None
 
 
 def _tracked_file(
@@ -134,6 +205,10 @@ def _consent_overrides_changed(manifest: CourseManifest | None) -> bool:
 
 def _modified_at(path: Path) -> datetime | None:
     return datetime.fromtimestamp(path.stat().st_mtime) if path.is_file() else None
+
+
+def _folder_modified_at(path: Path) -> datetime | None:
+    return datetime.fromtimestamp(path.stat().st_mtime) if path.is_dir() else None
 
 
 def _manifest(folder: CourseFolder) -> CourseManifest | None:

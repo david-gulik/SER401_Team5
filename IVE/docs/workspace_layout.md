@@ -87,7 +87,7 @@ Written by GAVEL, updated after every download.
 
 All Canvas timestamps (`due_at`, `unlock_at`, `lock_at`, `canvas_start_at`, ...) are stored with a UTC offset (`+00:00`), like the manifest's own; use `canvas_time_zone` to show them in course-local time.
 | `artifacts` | One entry per downloaded file: `kind`, `path` (relative to the course folder, `/` separators), `downloaded_at`, `sha256`, `size_bytes`, `source_id` (quiz or assignment id), `label` (quiz title or Gradescope assignment name when the path alone does not say). |
-| `anonymization` | The last run that wrote `anonymized/`: `anonymized_at`; `sources`, the `path` and `sha256` of each `original/` file it read; and `consent_overrides`, the SIS IDs overridden when it ran. The Sanitize page marks a course Out of date when an original no longer matches its recorded hash, when it has no recorded hash, or when the overrides changed. `null` until the course is anonymized. |
+| `anonymization` | The last run that wrote `anonymized/`: `anonymized_at`; `sources`, the `path` and `sha256` of each `original/` file it read; and `consent_overrides`, the SIS IDs overridden when it ran. A module of Gradescope submissions is recorded by its export zip, `original/gradescope_submissions/m<N>/submissions.zip`, which stands for everything extracted from it. The Sanitize page marks a course Out of date when an original no longer matches its recorded hash, when it has no recorded hash, or when the overrides changed. It shows each module as one row, `gradescope_submissions/m<N>/`, and does not read the zip to check it: the zip's current hash is the `sha256` its download recorded under `artifacts`. `null` until the course is anonymized. |
 | `consent_overrides` | Students included by hand on the Sanitize page although their typed name was a possible typo or did not match, keyed by SIS ID: `{"1220440005": {"override": true, "overridden_at": "..."}}`. Applied on every review and anonymization of the course, but only while the student's latest attempt still says yes with a typo or mismatched name. Never copied into `anonymized/`. |
 
 Artifact kinds: `roster`, `gradebook`, `consent_form`, `quiz`,
@@ -117,6 +117,35 @@ and size.
 A file the manifest lists but that was deleted from disk is downloaded again without
 asking. Gradescope sends every export at once, so its download files only the modules
 that are missing (no zip, or no extracted copy) and keeps the ones still on disk.
+
+Autograders are never replaced, with or without overwrite, because file names are not
+assumed to be unique: an autograder is sometimes updated without being renamed, and two
+modules can upload the same name. A downloaded autograder is filed like this:
+
+- The first file stored under a name keeps that name unchanged.
+- The same name with the same contents is the same autograder, so it is stored once.
+- The same name with different contents is kept beside the first as
+  `<stem>_m<module>_<YYYYMMDD>.zip`, where the date is the day of the download. If the
+  module is not known it is `<stem>_<YYYYMMDD>.zip`.
+- If that name is also taken by a different file, `_<sha8>` (the first eight characters
+  of the file's SHA-256) is added to the end, so nothing is overwritten.
+
+For example, `autograder.zip` uploaded for module 2 and a different `autograder.zip`
+for module 3, both downloaded on 24 November 2026, are stored as `autograder.zip` and
+`autograder_m3_20261124.zip`. A file is recognised by its contents under any of these
+names, so downloading the same autograder again on a later day does not add a copy.
+Files saved as `<stem>_<sha8>.zip` by earlier versions are left as they are. The
+manifest records whichever name the file was stored under.
+
+Because one folder holds the autograders of every module, the manifests are what tie a
+file to its module: each autograder entry has the Gradescope assignment name as its label
+and the matching Canvas assignment as its `source_id`. `autograders_for_module(workspace,
+key, module)` in `GAVEL.app.workspace.autograders` reads the manifests of every offering of
+the course and returns the stored zips for one module, each once. The Stability Check page
+uses it to list only the picked assignment's autograders, plus any folder placed by hand
+under `autograders/<course>/m<N>/`. When no zip can be tied to the module (an older
+download with no manifest entry, or a zip copied in by hand), it lists all of the course's
+autograders and says so.
 
 ## 6. Reading a course folder from code
 
@@ -181,6 +210,7 @@ any of the course's autograders. They keep the filename the instructor uploaded
 (`SER334Module2Autograder_SEP10b_hotfix1.zip`), which changes with each version, so
 versions accumulate side by side. A download that brings an autograder already there
 with the same bytes leaves it alone; one with the same name and different bytes is kept
-beside it with a short hash suffix. Each course's manifest records the autograders its
+beside it under a name with its module and the download date (see section 5). Each
+course's manifest records the autograders its
 download brought, with the Gradescope assignment name as the label; their manifest
 paths are relative to the workspace root and start with `autograders/`.

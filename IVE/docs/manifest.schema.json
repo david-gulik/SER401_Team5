@@ -121,6 +121,7 @@
       "properties": {
         "anonymized_at": { "type": "string", "format": "date-time" },
         "sources": {
+          "description": "The original/ files the run read, each with its hash at the time. A module of Gradescope submissions is one entry: its export zip, original/gradescope_submissions/m<N>/submissions.zip.",
           "type": "array",
           "items": {
             "type": "object",
