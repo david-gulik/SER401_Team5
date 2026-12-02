@@ -54,6 +54,9 @@ class TestBuildSubmissionFilename:
         second = build_submission_filename("Nguyen, Pat", 2, 101, "a.pdf")
         assert first != second
 
+    def test_an_underscore_in_the_name_is_stripped(self):
+        assert build_submission_filename("O_Brien, Pat", 1, 2, "a.pdf") == "OBrienPat_1_2_a.pdf"
+
 
 # ---------------------------------------------------------------------------
 # Mock
@@ -294,6 +297,68 @@ class TestFailedAttachment:
 
         assert "1 attachment" in result.message
         assert "failed" in result.message
+
+
+# ---------------------------------------------------------------------------
+# Every attachment fails (e.g. an expired token)
+# ---------------------------------------------------------------------------
+
+
+class TestTotalFailure:
+    def test_nothing_is_saved_and_no_zip_is_written(self, use_case, request_, client):
+        bad = _attachment(1, "a.pdf")
+        client.submissions = [_submission(100, "Alvarez, Jordan", attachments=(bad,))]
+        client.error_by_url[bad.url] = TimeoutError("network timeout")
+
+        result = use_case.execute(request_)
+
+        assert result.attachments_saved == 0
+        assert len(result.failed_attachments) == 1
+        assert not result.saved_path.exists()
+
+    def test_an_existing_good_zip_is_left_untouched(self, use_case, request_, client, folder):
+        ok = _attachment(1, "a.pdf")
+        client.submissions = [_submission(100, "Alvarez, Jordan", attachments=(ok,))]
+        client.bytes_by_url[ok.url] = b"hello"
+        use_case.execute(request_)
+
+        bad = _attachment(2, "b.pdf")
+        client.submissions = [_submission(200, "Kim, Riley", attachments=(bad,))]
+        client.error_by_url[bad.url] = TimeoutError("expired token")
+        use_case.execute(
+            DownloadAssignmentSubmissionsRequest(
+                course_id=COURSE_ID, assignment=ASSIGNMENT, folder=folder, overwrite=True
+            )
+        )
+
+        with zipfile.ZipFile(
+            request_.folder.original.assignment(ASSIGNMENT_ID).submissions_zip
+        ) as archive:
+            assert archive.namelist() == ["AlvarezJordan_100_1_a.pdf"]
+            assert archive.read(archive.namelist()[0]) == b"hello"
+
+    def test_nothing_is_recorded_so_a_plain_retry_is_not_refused(
+        self, use_case, request_, client, folder
+    ):
+        bad = _attachment(1, "a.pdf")
+        client.submissions = [_submission(100, "Alvarez, Jordan", attachments=(bad,))]
+        client.error_by_url[bad.url] = TimeoutError("network timeout")
+        use_case.execute(request_)
+
+        client.error_by_url.clear()
+        client.bytes_by_url[bad.url] = b"fixed now"
+        result = use_case.execute(request_)
+
+        assert result.attachments_saved == 1
+
+    def test_message_says_nothing_was_saved(self, use_case, request_, client):
+        bad = _attachment(1, "a.pdf")
+        client.submissions = [_submission(100, "Alvarez, Jordan", attachments=(bad,))]
+        client.error_by_url[bad.url] = TimeoutError("network timeout")
+
+        result = use_case.execute(request_)
+
+        assert "Nothing was saved" in result.message
 
 
 # ---------------------------------------------------------------------------

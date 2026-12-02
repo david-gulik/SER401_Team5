@@ -265,6 +265,40 @@ class TestPartialFailure:
         assert failing.error is not None
         assert failing.status == "failed"
 
+    def test_an_assignment_with_a_failed_attachment_is_reported_as_failed_not_succeeded(
+        self, use_case, request_, client
+    ):
+        client.submissions_for[101] = [
+            CanvasSubmission(
+                user_id=1,
+                sortable_name="Crain, Lindy",
+                late=False,
+                attachments=(ATTACHMENT,),
+            ),
+            CanvasSubmission(
+                user_id=2,
+                sortable_name="Bourque, Bailey",
+                late=False,
+                attachments=(
+                    CanvasAttachment(id=2, display_name="b.pdf", url="https://canvas.example/2"),
+                ),
+            ),
+        ]
+        real_fetch = client.fetch_attachment_bytes
+
+        def fetch_attachment_bytes(url: str) -> bytes:
+            if url.endswith("/2"):
+                raise TimeoutError("network timeout")
+            return real_fetch(url)
+
+        client.fetch_attachment_bytes = fetch_attachment_bytes
+
+        result = use_case.execute(request_)
+
+        outcome = next(o for o in result.outcomes if o.assignment_id == 101)
+        assert outcome.status == "failed"
+        assert outcome.attachments_saved == 1
+
 
 # ---------------------------------------------------------------------------
 # No assignments / list_assignments errors
