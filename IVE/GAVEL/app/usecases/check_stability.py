@@ -187,9 +187,9 @@ def build_report(
     for records in by_submission.values():
         records.sort(key=lambda r: r.run)
 
-    test_names = _test_names(executions)
     tests = tuple(
-        _item(name, by_submission, lambda e, n=name: _test_value(e, n)) for name in test_names
+        _item(name, by_submission, lambda e, n=name: _test_value(e, n), number=number)
+        for name, number in _tests_seen(executions).items()
     )
 
     criteria: tuple[ItemStability, ...] = ()
@@ -227,12 +227,15 @@ def build_report(
     )
 
 
-def _test_names(executions: tuple[ExecutionRecord, ...]) -> tuple[str, ...]:
-    seen: dict[str, None] = {}
+def _tests_seen(executions: tuple[ExecutionRecord, ...]) -> dict[str, str | None]:
+    """Every test name in the order first seen, with the number its first score carried."""
+    seen: dict[str, str | None] = {}
     for execution in executions:
         for score in execution.scores:
-            seen.setdefault(score.name, None)
-    return tuple(seen)
+            if score.name not in seen:
+                number = "" if score.number is None else str(score.number).strip()
+                seen[score.name] = number or None
+    return seen
 
 
 def _test_value(execution: ExecutionRecord, name: str) -> _Value:
@@ -306,6 +309,7 @@ def _item(
     by_submission: dict[str, list[ExecutionRecord]],
     value_of: Callable[[ExecutionRecord], _Value],
     built_from: tuple[str, ...] = (),
+    number: str | None = None,
 ) -> ItemStability:
     entries = [
         _submission_item(submission, [(e.run, value_of(e)) for e in records])
@@ -333,6 +337,7 @@ def _item(
         submissions_total=len(entries),
         affected=tuple(affected),
         built_from=built_from,
+        number=number,
     )
 
 

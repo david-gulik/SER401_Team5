@@ -38,19 +38,23 @@ class SubmissionDetailDialog(QDialog):
         entry: SubmissionItemStability,
         open_folder: Callable[[str], None] | None = None,
         on_inspect: Callable[[str], None] | None = None,
+        item_label: str | None = None,
     ) -> None:
+        """``item_name`` finds the item's results; ``item_label`` is how it is shown, when
+        that differs (a test with a number)."""
         super().__init__(parent)
+        shown = item_label or item_name
         self._theme = theme
         self._autograder = report.autograder
         # Swapped out in tests so no second modal dialog blocks.
         self.dialog_launcher: Callable[[QDialog], None] = lambda dialog: dialog.exec()
-        self.setWindowTitle(f"{entry.submission} · {item_name}")
+        self.setWindowTitle(f"{entry.submission} · {shown}")
         self.setSizeGripEnabled(True)
         self.resize(760, 520)
         executions = {e.run: e for e in report.executions if e.submission == entry.submission}
         self._executions = executions
 
-        self.title_label = QLabel(f"{entry.submission} · {item_name}")
+        self.title_label = QLabel(f"{entry.submission} · {shown}")
         self.title_label.setProperty("role", "h2")
         usual = entry.usual
         usual_text = f" · usual result {_points(usual.score, usual.max_score)}" if usual else ""

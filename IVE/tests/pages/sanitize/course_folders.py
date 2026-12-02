@@ -126,6 +126,79 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def export_zip(course: Path, module: int) -> Path:
+    return course / "original" / "gradescope_submissions" / f"m{module}" / "submissions.zip"
+
+
+def write_export(
+    course: Path,
+    module: int,
+    contents: bytes = b"export, first download",
+    when: datetime = DOWNLOADED,
+    record_download: bool = True,
+) -> Path:
+    """A module's Gradescope export zip in ``original/``.
+
+    The manifest records its hash as a download does, unless ``record_download``
+    is False (a zip copied in by hand).
+    """
+    path = export_zip(course, module)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(contents)
+    set_modified(path, when)
+    if record_download:
+        manifest = _read_manifest(course)
+        relative = path.relative_to(course).as_posix()
+        kept = [a for a in manifest.get("artifacts", []) if a["path"] != relative]
+        entry = {
+            "kind": "submissions",
+            "path": relative,
+            "downloaded_at": "2026-09-20T09:00:00+00:00",
+            "sha256": _sha256(path),
+            "size_bytes": len(contents),
+        }
+        manifest["artifacts"] = [*kept, entry]
+        _save_manifest(course, manifest)
+    return path
+
+
+def anonymize_export(
+    course: Path, module: int, when: datetime = ANONYMIZED, record_hash: bool = True
+) -> Path:
+    """The module's folder in ``anonymized/``, as a run over its export leaves it.
+
+    The manifest records the export zip's hash as the anonymizer does, unless
+    ``record_hash`` is False.
+    """
+    folder = course / "anonymized" / "gradescope_submissions" / f"m{module}"
+    (folder / "submission_1").mkdir(parents=True, exist_ok=True)
+    set_modified(folder, when)
+    if record_hash:
+        manifest = _read_manifest(course)
+        anonymization = manifest.get("anonymization") or {
+            "anonymized_at": "2026-09-27T14:02:00+00:00",
+            "sources": [],
+        }
+        path = export_zip(course, module)
+        relative = path.relative_to(course).as_posix()
+        kept = [s for s in anonymization["sources"] if s["path"] != relative]
+        anonymization["sources"] = [*kept, {"path": relative, "sha256": _sha256(path)}]
+        manifest["anonymization"] = anonymization
+        _save_manifest(course, manifest)
+    return folder
+
+
+def _read_manifest(course: Path) -> dict:
+    path = course / "manifest.json"
+    if not path.is_file():
+        _write_manifest(course, course.name, None, None)
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _save_manifest(course: Path, manifest: dict) -> None:
+    (course / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+
 def _write_manifest(
     course: Path,
     folder_name: str,

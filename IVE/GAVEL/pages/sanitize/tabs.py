@@ -526,7 +526,9 @@ class SanitizeTab(ScrollableTab):
         for file in course.files:
             state = _side_state(file, side)
             parent_key, parent, parent_path = side_key, side_item, side_path
-            *dirs, name = file.path.split("/")
+            # A module of submissions is tracked as a folder: "gradescope_submissions/m1/".
+            is_folder = file.path.endswith("/")
+            *dirs, name = file.path.rstrip("/").split("/")
             states[side_key].append(state)
             for directory in dirs:
                 key = f"{parent_key}/{directory}"
@@ -538,7 +540,8 @@ class SanitizeTab(ScrollableTab):
                     states[key] = []
                 states[key].append(state)
                 parent_key, parent = key, folders[key]
-            leaf = self._file_row(parent, course.folder_name, name, parent_path / name)
+            text = f"{name}/" if is_folder else name
+            leaf = self._file_row(parent, course.folder_name, text, parent_path / name)
             self._paint_state(leaf, state)
             leaf.setToolTip(0, _file_tooltip(file, side))
 

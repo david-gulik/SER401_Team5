@@ -62,28 +62,50 @@ class StudentGradeMatrix(QWidget):
         self.search_input.setClearButtonEnabled(True)
         self.search_input.textChanged.connect(self._filter_rows)
 
-        self.mismatch_checkbox = QCheckBox("Show only mismatches")
+        self.mismatch_checkbox = QCheckBox("Show only students with mismatches")
         self.mismatch_checkbox.toggled.connect(self._filter_rows)
 
-        filter_widget = QWidget()
-        filter_layout = QHBoxLayout(filter_widget)
-        filter_layout.setContentsMargins(0, 0, 0, 0)
-        filter_layout.setSpacing(12)
+        self.criterion_mismatch_checkbox = QCheckBox("Show only criteria with mismatches")
+        self.criterion_mismatch_checkbox.toggled.connect(self._filter_rows)
 
-        filter_layout.addWidget(self.search_input, 1)
-        filter_layout.addWidget(self.mismatch_checkbox)
+        filter_widget = QWidget()
+        filter_layout = QVBoxLayout(filter_widget)
+        filter_layout.setContentsMargins(0, 0, 0, 0)
+        filter_layout.setSpacing(8)
+
+        filter_layout.addWidget(self.search_input)
+
+        checkbox_layout = QHBoxLayout()
+        checkbox_layout.setSpacing(16)
+        checkbox_layout.addWidget(self.mismatch_checkbox)
+        checkbox_layout.addWidget(self.criterion_mismatch_checkbox)
+        checkbox_layout.addStretch()
+
+        filter_layout.addLayout(checkbox_layout)
 
         self._card.add_row(filter_widget)
 
+        self.comparison_format_label = QLabel(
+            "Criterion scores: Human / Proxy  |  * = Corrected human grade"
+        )
+        self.comparison_format_label.setProperty("role", "text_muted")
+        self.comparison_format_label.setVisible(False)
+        self._card.add_row(self.comparison_format_label)
+
         self.table = QTableWidget()
+
         self.table.setItemDelegate(ComparisonCellDelegate(self.table))
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+
         header = self.table.horizontalHeader()
-        header.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        header.setMinimumSectionSize(60)
         header.setHighlightSections(False)
+
+        self.table.verticalHeader().setDefaultSectionSize(28)
 
         self.table.verticalHeader().setVisible(False)
 
@@ -105,6 +127,9 @@ class StudentGradeMatrix(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self._card)
 
+        self._proxy_scores_by_student: dict[int, dict[str, float]] = {}
+        self._proxy_scores_supplied = False
+
         self.clear()
 
     def clear(self) -> None:
@@ -114,7 +139,11 @@ class StudentGradeMatrix(QWidget):
         self.legend_label.setText("Comparisons will appear when proxy rubric scores are available.")
         self.search_input.clear()
         self.mismatch_checkbox.setChecked(False)
+        self.criterion_mismatch_checkbox.setChecked(False)
         self.empty_label.setVisible(False)
+        self._proxy_scores_by_student = {}
+        self._proxy_scores_supplied = False
+        self.comparison_format_label.setVisible(False)
 
     def display(
         self,
@@ -123,24 +152,45 @@ class StudentGradeMatrix(QWidget):
         proxy_scores_by_student: dict[int, dict[str, float]] | None = None,
     ) -> None:
         self.clear()
+        self._proxy_scores_supplied = proxy_scores_by_student is not None
+        self.comparison_format_label.setVisible(proxy_scores_by_student is not None)
+
+        self._proxy_scores_by_student = (
+            {student_id: dict(scores) for student_id, scores in proxy_scores_by_student.items()}
+            if proxy_scores_by_student is not None
+            else {}
+        )
 
         criteria = rubric.criteria
-        headers = ["Student", "Human Total", "Proxy Total", "Difference"]
+
+        headers = ["Student", "Human", "Proxy", "Δ"]
         headers.extend(f"C{index + 1}" for index in range(len(criteria)))
 
         self.table.setColumnCount(len(headers))
         self.table.setHorizontalHeaderLabels(headers)
         self.table.setRowCount(len(assessments))
 
-        for column in range(4):
-            self.table.setColumnWidth(column, 130)
+        column_widths = (90, 70, 70, 65)
+
+        for column, width in enumerate(column_widths):
+            self.table.setColumnWidth(column, width)
 
         for column in range(4, len(headers)):
             self.table.setColumnWidth(column, 75)
 
-        for column, criterion in enumerate(criteria, start=4):
-            header_item = self.table.horizontalHeaderItem(column)
-            header_item.setToolTip(criterion.description)
+        header_tooltips = (
+            "Student ID",
+            "Human Grade Total",
+            "Proxy Grade Total",
+            "Difference: Human Total - Proxy Total",
+        )
+
+        for column, tooltip in enumerate(header_tooltips):
+            self.table.horizontalHeaderItem(column).setToolTip(tooltip)
+
+        for index in range(len(criteria)):
+            header_item = self.table.horizontalHeaderItem(index + 4)
+            header_item.setToolTip(f"Rubric Criterion {index + 1}")
 
         matches = 0
         mismatches = 0
@@ -243,6 +293,171 @@ class StudentGradeMatrix(QWidget):
 
         self.table.clearSelection()
 
+    def update_corrected_row(
+        self,
+        assessment: RubricAssessment,
+        rubric: RubricDefinition,
+        corrections: dict[tuple[int, str], float],
+    ) -> None:
+        student_id = assessment.student_id
+
+        row = next(
+            (
+                index
+                for index in range(self.table.rowCount())
+                if self.table.item(index, 0) is not None
+                and self.table.item(index, 0).text() == str(student_id)
+            ),
+            None,
+        )
+
+        if row is None:
+            return
+
+        original_scores = {score.criterion_id: score.points for score in assessment.criteria}
+
+        total = 0.0
+        has_scores = False
+        has_corrections = False
+        complete = bool(rubric.criteria)
+
+        for column, criterion in enumerate(rubric.criteria, start=4):
+            original = original_scores.get(criterion.id)
+            correction = corrections.get((student_id, criterion.id))
+
+            corrected = correction if correction is not None else original
+
+            if corrected is None:
+                complete = False
+            else:
+                total += corrected
+                has_scores = True
+
+            is_corrected = correction is not None and correction != original
+
+            if is_corrected:
+                has_corrections = True
+
+            item = self.table.item(row, column)
+
+            if item is None:
+                continue
+
+            text = self._format_score(corrected) if corrected is not None else "—"
+
+            if is_corrected:
+                text += "*"
+                original_text = self._format_score(original) if original is not None else "—"
+                item.setToolTip(
+                    f"Original Canvas grade: {original_text}\n"
+                    f"Corrected grade: {self._format_score(corrected)}"
+                )
+            else:
+                item.setToolTip("")
+
+            item.setText(text)
+
+        proxy_scores = self._proxy_scores_by_student.get(student_id, {})
+
+        proxy_complete = bool(rubric.criteria) and all(
+            proxy_scores.get(criterion.id) is not None for criterion in rubric.criteria
+        )
+
+        difference_item = self.table.item(row, 3)
+
+        if difference_item is not None:
+            difference_text = "—"
+
+            if proxy_complete and complete:
+                proxy_total = sum(proxy_scores[criterion.id] for criterion in rubric.criteria)
+                difference_text = self._format_score(total - proxy_total)
+
+            difference_item.setText(difference_text)
+
+        has_mismatch = False
+
+        for column, criterion in enumerate(rubric.criteria, start=4):
+            item = self.table.item(row, column)
+
+            if item is None:
+                continue
+
+            original = original_scores.get(criterion.id)
+            correction = corrections.get((student_id, criterion.id))
+            human_points = correction if correction is not None else original
+            proxy_points = proxy_scores.get(criterion.id)
+
+            human_text = self._format_score(human_points) if human_points is not None else "—"
+
+            is_corrected = correction is not None and correction != original
+
+            if is_corrected:
+                human_text += "*"
+
+            if proxy_points is not None:
+                item.setText(f"{human_text}/{self._format_score(proxy_points)}")
+            else:
+                item.setText(human_text)
+
+            if human_points is not None and proxy_points is not None:
+                if abs(human_points - proxy_points) <= 0.0001:
+                    item.setBackground(QColor("#246B48"))
+                else:
+                    item.setBackground(QColor("#913D45"))
+                    has_mismatch = True
+            else:
+                item.setBackground(QBrush())
+
+        student_item = self.table.item(row, 0)
+
+        if student_item is not None:
+            student_item.setData(
+                Qt.ItemDataRole.UserRole,
+                has_mismatch,
+            )
+
+        total_item = self.table.item(row, 1)
+
+        if total_item is not None:
+            total_text = self._format_score(total) if has_scores else "—"
+
+            if has_scores and not complete:
+                total_text += " (partial)"
+
+            if has_corrections:
+                total_text += "*"
+                total_item.setToolTip("Includes temporary rubric corrections.")
+            else:
+                total_item.setToolTip("")
+
+            total_item.setText(total_text)
+
+        if self._proxy_scores_supplied:
+            matches = 0
+            mismatches = 0
+
+            for table_row in range(self.table.rowCount()):
+                for column in range(4, self.table.columnCount()):
+                    item = self.table.item(table_row, column)
+
+                    if item is None:
+                        continue
+
+                    color = item.background().color()
+
+                    if color == QColor("#246B48"):
+                        matches += 1
+                    elif color == QColor("#913D45"):
+                        mismatches += 1
+
+            self.legend_label.setText(
+                f'<span style="color:#55C98A;">■</span> Match: {matches}'
+                f'    <span style="color:#F07880;">■</span> Mismatch: {mismatches}'
+                "    <span>—</span> Unavailable comparisons are not counted"
+            )
+
+        self._filter_rows()
+
     def _filter_rows(self) -> None:
         search_text = self.search_input.text().strip().casefold()
         only_mismatches = self.mismatch_checkbox.isChecked()
@@ -269,6 +484,27 @@ class StudentGradeMatrix(QWidget):
                 self.table.setCurrentCell(-1, -1)
 
         self.empty_label.setVisible(self.table.rowCount() > 0 and visible_count == 0)
+        self._filter_columns()
+
+    def _filter_columns(self) -> None:
+        only_mismatches = self.criterion_mismatch_checkbox.isChecked()
+
+        for column in range(min(4, self.table.columnCount())):
+            self.table.setColumnHidden(column, False)
+
+        for column in range(4, self.table.columnCount()):
+            if not only_mismatches:
+                self.table.setColumnHidden(column, False)
+                continue
+
+            has_mismatch = any(
+                not self.table.isRowHidden(row)
+                and self.table.item(row, column) is not None
+                and self.table.item(row, column).background().color() == QColor("#913D45")
+                for row in range(self.table.rowCount())
+            )
+
+            self.table.setColumnHidden(column, not has_mismatch)
 
     def _set_item(self, row: int, column: int, text: str) -> None:
         item = QTableWidgetItem(text)

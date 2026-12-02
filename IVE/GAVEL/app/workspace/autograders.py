@@ -5,6 +5,11 @@ folder under ``autograders/``. Running one needs a folder, so the first run
 extracts the zip to ``autograders/<course>/m<module>/<zip name>/`` and later
 runs reuse that folder. Autograders that were placed there by hand are listed
 the same way.
+
+One course folder holds the autograders of every module, and a file name does
+not have to say which module it is for. The course manifests do: each download
+records the autograder with the Gradescope assignment it came from. A module's
+list is narrowed to the zips recorded for it.
 """
 
 from __future__ import annotations
@@ -17,7 +22,9 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from GAVEL.app.workspace.layout import CourseKey, Workspace
+from GAVEL.app.workspace.layout import CourseKey, Workspace, module_number_from_name
+from GAVEL.app.workspace.manifest import ArtifactEntry, CourseManifest, ManifestError, load_manifest
+from GAVEL.app.workspace.recording import artifact_path
 
 
 @dataclass(frozen=True)
@@ -30,13 +37,68 @@ class AutograderOption:
         return self.path.suffix.lower() == ".zip"
 
 
-def list_autograders(
+@dataclass(frozen=True)
+class AutograderListing:
+    """The autograders offered for one module."""
+
+    options: tuple[AutograderOption, ...] = ()
+    # True when no stored zip could be tied to the module, so every zip of the
+    # course is listed.
+    unmatched: bool = False
+
+
+def autograders_for_module(
     workspace: Workspace, key: CourseKey, module_number: int
-) -> tuple[AutograderOption, ...]:
-    """Folders extracted for the module, then zips not yet extracted; newest first in each.
+) -> tuple[Path, ...]:
+    """The course's stored autograder zips that were downloaded for the module, sorted by name.
+
+    Reads the manifest of every offering of the course, because they all share
+    one autograders folder; a zip that two offerings recorded is returned once.
+    A zip no manifest lists, or one that is gone from disk, is not returned.
+    """
+    root = workspace.course_autograders_dir(key)
+    found: set[Path] = set()
+    for folder in workspace.list_courses():
+        if workspace.course_autograders_dir(folder.key) != root:
+            continue
+        if not folder.manifest_path.is_file():
+            continue
+        try:
+            manifest = load_manifest(folder.manifest_path)
+        except (ManifestError, OSError):
+            continue
+        for entry in manifest.artifacts_of_kind("autograder"):
+            if _module_of(entry, manifest) != module_number:
+                continue
+            path = artifact_path(folder, entry)
+            if path.parent == root and path.is_file():
+                found.add(path)
+    return tuple(sorted(found))
+
+
+def _module_of(entry: ArtifactEntry, manifest: CourseManifest) -> int | None:
+    """The module an autograder was downloaded for.
+
+    The number in the Gradescope assignment name wins, as it does when the
+    download is filed; otherwise it is the module of the Canvas assignment the
+    download matched it to.
+    """
+    module = module_number_from_name(entry.label)
+    if module is None and entry.source_id is not None:
+        assignment = manifest.assignment(entry.source_id)
+        if assignment is not None:
+            module = assignment.module_number
+    return module
+
+
+def list_autograders(workspace: Workspace, key: CourseKey, module_number: int) -> AutograderListing:
+    """Folders extracted for the module, then its zips not yet extracted; newest first in each.
 
     A course keeps every autograder version it downloaded, so the one wanted is
-    usually the latest and goes on top.
+    usually the latest and goes on top. Only the zips downloaded for the module
+    are listed. When none can be tied to it (an older download with no manifest
+    entry, or a zip copied in by hand), every zip of the course is listed and
+    the listing says so.
     """
     root = workspace.course_autograders_dir(key)
     options: dict[str, AutograderOption] = {}
@@ -44,10 +106,12 @@ def list_autograders(
     if module_dir.is_dir():
         for path in _newest_first(p for p in module_dir.iterdir() if p.is_dir()):
             options[path.name] = AutograderOption(path.name, path)
-    if root.is_dir():
-        for path in _newest_first(root.glob("*.zip")):
-            options.setdefault(path.stem, AutograderOption(path.stem, path))
-    return tuple(options.values())
+    zips = list(root.glob("*.zip")) if root.is_dir() else []
+    for_module = autograders_for_module(workspace, key, module_number)
+    unmatched = bool(zips) and not for_module
+    for path in _newest_first(zips if unmatched else for_module):
+        options.setdefault(path.stem, AutograderOption(path.stem, path))
+    return AutograderListing(tuple(options.values()), unmatched)
 
 
 def _newest_first(paths: Iterable[Path]) -> list[Path]:

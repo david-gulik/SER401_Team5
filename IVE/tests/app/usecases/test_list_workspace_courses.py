@@ -16,12 +16,17 @@ from tests.pages.sanitize.course_folders import (
     ANONYMIZED,
     CHANGED_AFTER,
     DOWNLOADED,
+    anonymize_export,
     build_course,
     change_original,
+    export_zip,
     set_modified,
+    write_export,
 )
 
 RUBRIC = "assignments/7216970_m1/rubric_assessments.json"
+MODULE_1 = "gradescope_submissions/m1/"
+MODULE_2 = "gradescope_submissions/m2/"
 
 
 def list_courses(root: Path) -> tuple[CourseSummary, ...]:
@@ -252,3 +257,117 @@ class TestStatus:
         quiz.write_text("x\n", encoding="utf-8")
 
         assert only_course(tmp_path).status is AnonymizationStatus.UP_TO_DATE
+
+
+class TestGradescopeSubmissions:
+    """A module of submissions is tracked by its export zip, without reading the zip."""
+
+    def anonymized_course(self, tmp_path: Path) -> Path:
+        course_dir = build_course(tmp_path, "ser222_26f_11111", anonymized_at=ANONYMIZED)
+        write_export(course_dir, 1)
+        anonymize_export(course_dir, 1)
+        return course_dir
+
+    def test_each_module_is_one_entry_after_the_other_files(self, tmp_path: Path):
+        course_dir = self.anonymized_course(tmp_path)
+        write_export(course_dir, 2)
+        anonymize_export(course_dir, 2)
+
+        course = only_course(tmp_path)
+
+        assert [file.path for file in course.files][-2:] == [MODULE_1, MODULE_2]
+        assert course.file(MODULE_1).original_at == DOWNLOADED
+        assert course.file(MODULE_1).anonymized_at == ANONYMIZED
+        assert course.file(MODULE_1).anonymized_state is FileState.CURRENT
+        assert course.status is AnonymizationStatus.UP_TO_DATE
+
+    def test_an_unchanged_redownload_stays_up_to_date(self, tmp_path: Path):
+        course_dir = self.anonymized_course(tmp_path)
+        write_export(course_dir, 1, when=CHANGED_AFTER)
+
+        course = only_course(tmp_path)
+
+        assert course.file(MODULE_1).anonymized_state is FileState.CURRENT
+        assert course.file(MODULE_1).saved_again_unchanged
+        assert course.status is AnonymizationStatus.UP_TO_DATE
+
+    def test_a_changed_export_makes_the_module_and_the_course_out_of_date(self, tmp_path: Path):
+        course_dir = self.anonymized_course(tmp_path)
+        write_export(course_dir, 1, contents=b"export, with late submissions", when=CHANGED_AFTER)
+
+        course = only_course(tmp_path)
+
+        assert course.file(MODULE_1).anonymized_state is FileState.OUT_OF_DATE
+        assert course.file("roster.csv").anonymized_state is FileState.CURRENT
+        assert course.status is AnonymizationStatus.OUT_OF_DATE
+
+    def test_a_module_added_after_anonymizing_is_missing_its_copy(self, tmp_path: Path):
+        course_dir = self.anonymized_course(tmp_path)
+        write_export(course_dir, 2, when=CHANGED_AFTER)
+
+        course = only_course(tmp_path)
+
+        assert course.file(MODULE_1).anonymized_state is FileState.CURRENT
+        assert course.file(MODULE_2).anonymized_state is FileState.MISSING
+        assert course.file(MODULE_2).needs_anonymizing
+        assert course.status is AnonymizationStatus.OUT_OF_DATE
+
+    def test_submissions_without_a_recorded_hash_are_out_of_date(self, tmp_path: Path):
+        course_dir = build_course(tmp_path, "ser222_26f_11111", anonymized_at=ANONYMIZED)
+        write_export(course_dir, 1)
+        anonymize_export(course_dir, 1, record_hash=False)
+
+        course = only_course(tmp_path)
+
+        assert course.file(MODULE_1).anonymized_from_sha256 is None
+        assert course.file(MODULE_1).anonymized_state is FileState.OUT_OF_DATE
+        assert course.status is AnonymizationStatus.OUT_OF_DATE
+
+    def test_the_export_zip_is_never_read(self, tmp_path: Path, monkeypatch):
+        course_dir = self.anonymized_course(tmp_path)
+        zip_path = export_zip(course_dir, 1)
+        opened = []
+        real_open = Path.open
+
+        def spy(path, *args, **kwargs):
+            opened.append(Path(path))
+            return real_open(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "open", spy)
+
+        course = only_course(tmp_path)
+
+        assert course.file(MODULE_1).anonymized_state is FileState.CURRENT
+        assert course_dir / "original" / "roster.csv" in opened
+        assert zip_path not in opened
+
+    def test_a_zip_placed_by_hand_is_current_until_it_is_modified(self, tmp_path: Path):
+        course_dir = build_course(tmp_path, "ser222_26f_11111", anonymized_at=ANONYMIZED)
+        zip_path = write_export(course_dir, 1, record_download=False)
+        anonymize_export(course_dir, 1)
+
+        assert only_course(tmp_path).file(MODULE_1).anonymized_state is FileState.CURRENT
+
+        set_modified(zip_path, CHANGED_AFTER)
+
+        assert only_course(tmp_path).file(MODULE_1).anonymized_state is FileState.OUT_OF_DATE
+
+    def test_a_copy_left_behind_by_a_deleted_export_is_out_of_date(self, tmp_path: Path):
+        course_dir = self.anonymized_course(tmp_path)
+        export_zip(course_dir, 1).unlink()
+
+        module = only_course(tmp_path).file(MODULE_1)
+
+        assert module.original_state is FileState.MISSING
+        assert module.anonymized_state is FileState.OUT_OF_DATE
+
+    def test_an_anonymized_folder_never_tied_to_an_export_is_not_listed(self, tmp_path: Path):
+        course_dir = build_course(tmp_path, "ser222_26f_11111", anonymized_at=ANONYMIZED)
+        (course_dir / "anonymized" / "gradescope_submissions" / "m4" / "submission_1").mkdir(
+            parents=True
+        )
+
+        course = only_course(tmp_path)
+
+        assert course.file("gradescope_submissions/m4/") is None
+        assert course.status is AnonymizationStatus.UP_TO_DATE

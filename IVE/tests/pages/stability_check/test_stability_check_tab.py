@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import zipfile
 
+from GAVEL.app.workspace.recording import record
 from GAVEL.bootstrap import build_dataset_readers
 from GAVEL.core.active_assignment import AssignmentPick
 from GAVEL.core.background import run_now
@@ -102,6 +103,38 @@ def test_the_filter_narrows_the_list_without_losing_the_pick(qapp, theme, worksp
 
     assert _shown_autograders(tab) == ["folder_grader", "zipped_grader"]
     assert tab.autograder_list.currentRow() == 0
+
+    tab.deleteLater()
+
+
+def test_the_list_follows_the_assignment_and_says_when_it_cannot_narrow(
+    qapp, theme, workspace, course
+):
+    tab, vm = _tab(theme, workspace)
+    tab.set_course(course)
+
+    assert not tab.autograder_note.isVisibleTo(tab)
+
+    tab.assignment_combo.setCurrentIndex(2)
+
+    assert _autograders(tab) == ["folder_grader", "zipped_grader"]
+    assert tab.autograder_note.isVisibleTo(tab)
+    assert "all of them are listed" in tab.autograder_note.text()
+
+    root = workspace.course_autograders_dir(course.key)
+    record(course, "autograder", root / "zipped_grader.zip", label="Module 3: Shell")
+    with zipfile.ZipFile(root / "scheduler.zip", "w") as archive:
+        archive.writestr("config.json", "{}")
+    record(course, "autograder", root / "scheduler.zip", label="Module 9: Scheduler")
+    tab.assignment_combo.setCurrentIndex(1)
+
+    assert _autograders(tab) == ["zipped_grader"]
+    assert not tab.autograder_note.isVisibleTo(tab)
+
+    tab.assignment_combo.setCurrentIndex(2)
+
+    assert _autograders(tab) == ["folder_grader", "scheduler"]
+    assert not tab.autograder_note.isVisibleTo(tab)
 
     tab.deleteLater()
 

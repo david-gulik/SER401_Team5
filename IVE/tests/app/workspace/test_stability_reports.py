@@ -66,6 +66,31 @@ def test_a_report_round_trips_through_json(tmp_path):
     assert restored.criteria[0].built_from == ("Adds",)
 
 
+def test_a_test_number_round_trips(tmp_path):
+    report = _report(tmp_path, datetime(2026, 11, 16, 14, 0, 0))
+    numbered = dataclasses.replace(
+        report, tests=tuple(dataclasses.replace(t, number="5.1") for t in report.tests)
+    )
+
+    restored = report_from_json(report_to_json(numbered))
+
+    assert restored == numbered
+    assert [t.number for t in restored.tests] == ["5.1"]
+    assert [t.label for t in restored.tests] == ["5.1 Adds"]
+
+
+def test_a_report_saved_without_test_numbers_still_opens(tmp_path):
+    report = _report(tmp_path, datetime(2026, 11, 16, 14, 0, 0))
+    data = json.loads(report_to_json(report))
+    for item in (*data["tests"], *data["criteria"]):
+        del item["number"]
+
+    restored = report_from_json(json.dumps(data))
+
+    assert restored == report
+    assert [t.number for t in restored.tests] == [None]
+
+
 def test_json_carries_a_schema_version_and_plain_values(tmp_path):
     report = _report(tmp_path, datetime(2026, 11, 16, 14, 0, 0))
 

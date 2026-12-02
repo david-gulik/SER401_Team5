@@ -5,7 +5,10 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
+from PyQt6.QtCore import QSettings
+
 from GAVEL.app.usecases.proxy_grade.mappings.registry import MAPPINGS
+from GAVEL.app.workspace.layout import Workspace, default_workspace_root
 from GAVEL.app_context import AppContext
 from GAVEL.app_services import AppServices
 from GAVEL.bootstrap import build_asu_browser, build_canvas_client, build_roster_client
@@ -29,6 +32,7 @@ from GAVEL.cli.commands.rubric_assessment import (
     handle_rubric_assessment_download_all,
 )
 from GAVEL.cli.commands.workspace_args import add_workspace_arguments
+from GAVEL.core.active_course import ActiveCourse
 from GAVEL.services.config_service import ConfigService
 from GAVEL.services.logger import AppLogger, configure_logging
 from GAVEL.theme.context import ThemeContext
@@ -298,11 +302,19 @@ def _build_app_context() -> AppContext:
     roster_client = build_roster_client(config_service.get(), logger, asu_browser)
     services = AppServices.build(canvas_client, roster_client, logger, asu_browser=asu_browser)
 
+    # No command reads the course picked in the app or its settings, but the
+    # context is the one the pages use, so both are built the way the app
+    # builds them.
+    settings = QSettings("GAVEL", "GAVEL")
+    active_course = ActiveCourse(Workspace(default_workspace_root()), settings)
+
     return AppContext(
         theme=theme,
         config=config_service,
         logger=logger,
         services=services,
+        active_course=active_course,
+        settings=settings,
     )
 
 

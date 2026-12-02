@@ -43,6 +43,21 @@ def worst(states: tuple[StabilityState, ...]) -> StabilityState:
     return max(states, key=severity, default=StabilityState.PASS)
 
 
+def number_order(number: str | None, name: str) -> tuple:
+    """Sort key for a test by its number, then its name.
+
+    Numbers compare part by part as numbers, so 5.2 comes before 5.10 and 5.10
+    before 10.1. Tests that share a number fall back to the name, and tests
+    with no number come after the numbered ones, by name.
+    """
+    if not number:
+        return (1, (), name.lower())
+    parts = tuple(
+        (0, int(part), "") if part.isdigit() else (1, 0, part.lower()) for part in number.split(".")
+    )
+    return (0, parts, name.lower())
+
+
 @dataclass(frozen=True)
 class ResultSeen:
     """One distinct result and the runs (1-based) that produced it.
@@ -95,6 +110,20 @@ class ItemStability:
     affected: tuple[SubmissionItemStability, ...]
     # For a criterion: the tests the proxy mapping builds it from.
     built_from: tuple[str, ...] = ()
+    # For a test: the number the autograder gives it ("5.1"), when it gives one.
+    # It is shown and sorted by only. Numbers can repeat, so tests are still
+    # told apart by name.
+    number: str | None = None
+
+    @property
+    def label(self) -> str:
+        """The name as shown: ``5.1 Name`` when the number is known, else the bare name."""
+        return f"{self.number} {self.name}" if self.number else self.name
+
+    @property
+    def order(self) -> tuple:
+        """Sort key that puts tests in the autograder's order; see ``number_order``."""
+        return number_order(self.number, self.name)
 
     @property
     def submissions_affected(self) -> int:
