@@ -7,9 +7,10 @@ It answers two questions:
 - Does every downloaded file under ``original/`` have exactly one manifest
   entry? (Manifest completeness)
 
-A Gradescope export is recorded by its ``submissions.zip``, and that entry
-stands for the unzipped copy in ``extracted/`` beside it. Files in an
-``extracted/`` folder are therefore not counted on their own, as long as the
+A Gradescope export and a Canvas assignment's uploaded files are each recorded
+by their ``submissions.zip``. That entry stands for the unzipped copy in
+``extracted/`` beside it, and for the ``submissions.json`` written beside a
+Canvas zip. Those files are therefore not counted on their own, as long as the
 zip beside them is in the manifest.
 
 To check a real course folder, run this from ``IVE/``:
@@ -25,7 +26,13 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
-from GAVEL.app.workspace.layout import EXTRACTED_DIR, SUBMISSIONS_FILE, CourseFolder, CourseKey
+from GAVEL.app.workspace.layout import (
+    ASSIGNMENT_SUBMISSIONS_JSON_FILE,
+    EXTRACTED_DIR,
+    SUBMISSIONS_FILE,
+    CourseFolder,
+    CourseKey,
+)
 from GAVEL.app.workspace.manifest import ArtifactEntry, ManifestError, load_manifest
 from GAVEL.app.workspace.recording import artifact_path, relative_posix, sha256_of
 
@@ -193,13 +200,19 @@ def _downloaded_files(folder: CourseFolder, recorded: set[str]) -> tuple[str, ..
         sorted(
             relative_posix(folder, path)
             for path in root.rglob("*")
-            if path.is_file() and not _is_extracted_copy(folder, path, recorded)
+            if path.is_file() and not _is_covered_by_zip(folder, path, recorded)
         )
     )
 
 
-def _is_extracted_copy(folder: CourseFolder, path: Path, recorded: set[str]) -> bool:
-    """Whether ``path`` is inside an ``extracted/`` folder whose zip is in the manifest."""
+def _is_covered_by_zip(folder: CourseFolder, path: Path, recorded: set[str]) -> bool:
+    """Whether ``path`` was written with a zip that is in the manifest.
+
+    That is a file inside an ``extracted/`` folder, or the ``submissions.json``
+    beside a Canvas assignment's zip.
+    """
+    if path.name == ASSIGNMENT_SUBMISSIONS_JSON_FILE:
+        return relative_posix(folder, path.with_name(SUBMISSIONS_FILE)) in recorded
     for parent in path.parents:
         if parent == folder.original.root:
             return False

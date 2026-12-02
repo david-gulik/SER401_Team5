@@ -14,6 +14,10 @@ from pathlib import Path
 
 import pytest
 
+from GAVEL.app.usecases.download_all_assignment_submissions import (
+    DownloadAllAssignmentSubmissionsRequest,
+    DownloadAllAssignmentSubmissionsUseCase,
+)
 from GAVEL.app.usecases.download_all_quizzes import (
     DownloadAllQuizzesRequest,
     DownloadAllQuizzesUseCase,
@@ -38,7 +42,7 @@ from GAVEL.app.usecases.download_rubric_assessment import (
     DownloadRubricAssessmentRequest,
     DownloadRubricAssessmentUseCase,
 )
-from GAVEL.app.workspace.layout import CourseFolder, Workspace
+from GAVEL.app.workspace.layout import ASSIGNMENT_SUBMISSIONS_JSON_FILE, CourseFolder, Workspace
 from GAVEL.app.workspace.manifest import load_manifest
 from GAVEL.core.status import Status
 from GAVEL.pages.download import viewmodel as download_viewmodel
@@ -47,6 +51,7 @@ from GAVEL.services.logger import AppLogger
 from tests.pages.download.fakes import FakeRosterClient
 from tests.pages.download.test_viewmodel_roster import wait_for_workers
 from tests.quality.download_fakes import (
+    ASSIGNMENTS,
     ASSIGNMENTS_WITH_RUBRIC,
     CAIRN,
     CLASS_NUMBER,
@@ -77,8 +82,12 @@ EXPORT_ZIPS = len(GRADESCOPE_EXPORTS)
 # Autograders are stored outside the course folder, so they are manifest
 # entries but not files under original/.
 AUTOGRADERS = len(GRADESCOPE_AUTOGRADERS)
+# One submissions.zip per assignment that takes file uploads.
+UPLOAD_ZIPS = sum(
+    1 for a in ASSIGNMENTS if a.submission_types and "online_upload" in a.submission_types
+)
 # Roster, gradebook and consent form, then the batches.
-DOWNLOAD_ALL_FILES = 3 + len(QUIZZES_WITH_REPORT) + ALL_RUBRIC_FILES + EXPORT_ZIPS
+DOWNLOAD_ALL_FILES = 3 + len(QUIZZES_WITH_REPORT) + ALL_RUBRIC_FILES + EXPORT_ZIPS + UPLOAD_ZIPS
 
 
 @dataclass(frozen=True)
@@ -140,6 +149,13 @@ def download_all_rubrics(services: Services, folder: CourseFolder) -> None:
     assert not result.failed
 
 
+def download_all_submissions(services: Services, folder: CourseFolder) -> None:
+    result = DownloadAllAssignmentSubmissionsUseCase(services.canvas).execute(
+        DownloadAllAssignmentSubmissionsRequest(course_id=COURSE.id, folder=folder)
+    )
+    assert not result.failed
+
+
 def download_gradescope(services: Services, folder: CourseFolder) -> None:
     gradescope_use_case(services.gradescope)(services.canvas).execute(
         DownloadGradescopeSubmissionsRequest(course_id=COURSE.id, folder=folder)
@@ -157,6 +173,7 @@ DOWNLOADS: dict[str, tuple[Download, int, int]] = {
     # The problem set has a definition and assessments; the cairn has assessments only.
     "selected rubric assessments": (download_selected_rubrics, 3, 3),
     "all rubric assessments": (download_all_rubrics, ALL_RUBRIC_FILES, ALL_RUBRIC_FILES),
+    "all assignment submissions": (download_all_submissions, UPLOAD_ZIPS, UPLOAD_ZIPS),
     "Gradescope submissions": (download_gradescope, EXPORT_ZIPS + AUTOGRADERS, EXPORT_ZIPS),
 }
 
@@ -203,6 +220,16 @@ class TestEachDownload:
         check = check_manifest(folder)
         assert MODULE_3_ZIP in check.files
         assert not [path for path in check.files if "/extracted/" in path]
+
+    def test_a_submissions_json_is_covered_by_its_zip(
+        self, services: Services, folder: CourseFolder
+    ) -> None:
+        download_all_submissions(services, folder)
+
+        assert list(folder.original.root.rglob(ASSIGNMENT_SUBMISSIONS_JSON_FILE))
+        check = check_manifest(folder)
+        assert not [p for p in check.files if p.endswith(f"/{ASSIGNMENT_SUBMISSIONS_JSON_FILE}")]
+        assert check.manifest_completeness == 100.0
 
 
 class TestDownloadAll:
