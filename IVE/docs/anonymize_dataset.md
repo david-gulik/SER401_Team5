@@ -203,12 +203,12 @@ For each `original/assignments/<id>_m<module>/submissions.zip`, the pipeline wri
 Each entry in the original zip is named `<lastname><firstname>_<canvas user id>_<attachment id>_<submitted filename>`. For each one:
 
 1. The Canvas user ID is read from the name. Files from students who did not consent are left out (`excluded`).
-2. The student's last name is removed from the submitted filename. The last name comes from the roster, or from `submissions.json` for a student the roster lacks.
+2. The student's last name is removed from the submitted filename, ignoring case, accents and apostrophes. A name of four or more letters is removed wherever it appears, including run together with other words (`smithjohn_hw1.pdf`); a shorter one only where it is a word of its own. The last name comes from the roster, or from `submissions.json` for a student the roster lacks.
 3. The `-N` and ` (N)` suffixes Canvas and browsers add to a repeated filename are removed.
 4. The file is renamed to `anon<anon id>anon_<anon id>_000000000_<filename>`, the anonymized roster's last and first name in lower case, the anonymous ID, and a placeholder for the attachment ID.
-5. `@author` lines in `.c`, `.h`, and `.java` files become `@author MASKED`. Every other file is copied byte for byte.
+5. `@author` lines in `.c`, `.h`, and `.java` files become `@author MASKED`, keeping a `*/` that closes the comment on the same line. Every other file is copied byte for byte.
 
-A file is `skipped` when its name is not in the format above, or the student has no anonymous ID (not on the consent form, for example a student who dropped) or no known last name.
+A file is `skipped` when its name is not in the format above, or a consenting student has no anonymous ID or no known last name.
 
 **Files copied byte for byte are not scrubbed.** A PDF or document with the student's name typed inside still has it. The CLI and the Sanitize page report how many such files were written so they can be checked by hand.
 
@@ -219,8 +219,9 @@ A file is `skipped` when its name is not in the format above, or the student has
 | | palantir | GAVEL |
 |---|---|---|
 | `@author` in `.java` | Copied as is | Masked |
+| `/* @author Name */` on one line | Masked to the end of the line, so the `*/` is lost and the file no longer compiles | Masked up to the `*/`, which is kept |
 | Suffix patterns | `-\d+.` also removes the character after the digits (`essay-2024x.pdf` becomes `essay..pdf`) | Only a number directly before a `.` is removed |
-| Last name in the filename | Cuts everything up to and including the first place the letters appear (`client.pdf` from a student named Li becomes `ent.pdf`) | Removes the name only where it is a word of its own, keeps the text before it, and removes every part of a hyphenated or spaced last name |
+| Last name in the filename | Cuts everything up to and including the first place the letters appear (`client.pdf` from a student named Li becomes `ent.pdf`) | Removes a name of four or more letters wherever it appears and a shorter one only where it is a word of its own (`client.pdf` stays as is), keeps the text before it, and removes every part of a hyphenated or spaced last name |
 | Student missing from the ID map | Stops with an error | File is skipped and counted |
 
 When two of one student's files end up with the same name, the later ones get `_2`, `_3` before the extension.

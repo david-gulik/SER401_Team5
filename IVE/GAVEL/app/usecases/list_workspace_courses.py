@@ -109,9 +109,34 @@ def _tracked_files(
     )
     files = tuple(
         _tracked_file(original.root / path, anonymized.root / path, path, anonymization)
-        for path in (*_TOP_LEVEL_FILES, *rubric_paths, *submission_paths)
+        for path in (*_TOP_LEVEL_FILES, *rubric_paths)
     )
-    return (*files, *_tracked_submissions(folder, manifest))
+    uploads = tuple(
+        _tracked_upload_zip(original.root / path, anonymized.root / path, path, manifest)
+        for path in submission_paths
+    )
+    return (*files, *uploads, *_tracked_submissions(folder, manifest))
+
+
+def _tracked_upload_zip(
+    original: Path, anonymized: Path, path: str, manifest: CourseManifest | None
+) -> TrackedFile:
+    """An assignment's ``submissions.zip``, hashed the way module exports are.
+
+    Uploaded files can make the zip large, so its hash comes from the manifest
+    rather than from reading the zip on every course list.
+    """
+    anonymization = manifest.anonymization if manifest else None
+    zip_relative = f"{ORIGINAL_DIR}/{path}"
+    recorded = anonymization.source(zip_relative) if anonymization else None
+    original_at = _modified_at(original)
+    return TrackedFile(
+        path=path,
+        original_at=original_at,
+        anonymized_at=_modified_at(anonymized),
+        original_sha256=_export_sha256(manifest, zip_relative, original_at),
+        anonymized_from_sha256=recorded.sha256 if recorded else None,
+    )
 
 
 def _tracked_submissions(
@@ -155,9 +180,9 @@ def _tracked_submissions(
 def _export_sha256(
     manifest: CourseManifest | None, zip_relative: str, modified_at: datetime | None
 ) -> str | None:
-    """The hash of a module's export zip as it is now, without reading the zip.
+    """The hash of a downloaded zip as it is now, without reading the zip.
 
-    Exports can be large and the course list is built on the UI thread, so the
+    Zips can be large and the course list is built on the UI thread, so the
     hash is the one the download recorded in the manifest. A zip with no
     download record (one copied in by hand) counts as unchanged while it has
     not been modified since the last anonymization.

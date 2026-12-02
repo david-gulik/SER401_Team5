@@ -3,7 +3,7 @@
 ``submissions.zip`` holds made-up students' files, named the way
 ``DownloadAssignmentSubmissionsUseCase`` names them. ``submissions_golden.zip``
 is what palantir-util-public's ``sanitize_assignment`` wrote for it, given the
-same ID maps and consent list as ``REQUEST`` below and a roster with the last
+same ID maps and consent list as the ``actual`` fixture below and a roster with the last
 names Smith (Canvas ID 101) and Li (102). Jones (103) did not consent.
 """
 
@@ -28,6 +28,7 @@ DIVERGENT_IN_PALANTIR = {
     f"{LI}ent.pdf",
     f"{LI}Main.java",
     f"{LI}essay..pdf",
+    f"{SMITH}util.h",
 }
 
 
@@ -68,7 +69,6 @@ def test_matches_palantir_except_documented_divergences(actual, golden):
             f"{SMITH}_hw1.c",
             f"{SMITH}report.pdf",
             f"{SMITH}notes.txt",
-            f"{SMITH}util.h",
         )
     }
     assert len(actual) == len(golden)
@@ -82,6 +82,15 @@ def test_divergence_author_is_masked_in_java(actual, golden):
     # palantir masks @author in .c and .h only and copies .java as is.
     assert b"@author Wei Li" in golden[f"{LI}Main.java"]
     assert actual[f"{LI}Main.java"] == b"/**\n * @author MASKED\n */\npublic class Main {}\n"
+
+
+def test_divergence_author_mask_keeps_a_block_comment_closed(actual, golden):
+    # palantir masks to the end of the line, taking the "*/" with it.
+    assert golden[f"{SMITH}util.h"].startswith(b"/* @author MASKED\n")
+    assert (
+        actual[f"{SMITH}util.h"]
+        == b"/* @author MASKED */\n#ifndef UTIL_H\n#define UTIL_H\n#endif\n"
+    )
 
 
 def test_divergence_suffix_pattern_needs_a_literal_dot(actual, golden):
@@ -115,7 +124,7 @@ def test_divergence_student_without_an_anonymous_id_is_skipped(tmp_path: Path):
             input_zip=source,
             output_zip=tmp_path / "out.zip",
             extracted_dir=None,
-            consented_ids=(101,),
+            consented_ids=(101, 999),
             id_map=((101, 4242),),
             last_names=((101, "Smith"),),
         )

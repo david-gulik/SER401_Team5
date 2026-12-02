@@ -62,6 +62,11 @@ class TestMaskAuthorLines:
             mask_author_lines(b"// @author J\r\nint x;\r\n") == b"// @author MASKED\r\nint x;\r\n"
         )
 
+    def test_keeps_the_end_of_a_one_line_block_comment(self):
+        assert mask_author_lines(b"/* @author John Smith */\n#ifndef X\n") == (
+            b"/* @author MASKED */\n#ifndef X\n"
+        )
+
     def test_masks_every_author_line(self):
         assert mask_author_lines(b"@author A\n@author B") == b"@author MASKED\n@author MASKED"
 
@@ -80,24 +85,56 @@ class TestStripLastName:
             ("hwSmith.pdf", "Smith", "hw.pdf"),
             ("smith_smith.pdf", "Smith", "_.pdf"),
             ("hw1.pdf", "Smith", "hw1.pdf"),
+            ("LiWei_hw1.pdf", "Li", "Wei_hw1.pdf"),
         ],
     )
     def test_removes_the_name_where_it_is_a_word(self, filename, last_name, expected):
         assert strip_last_name(filename, last_name) == expected
 
     @pytest.mark.parametrize(
+        ("filename", "expected"),
+        [
+            ("smithjohn_hw1.pdf", "john_hw1.pdf"),
+            ("johnsmith_hw1.pdf", "john_hw1.pdf"),
+            ("jsmith_hw1.c", "j_hw1.c"),
+            ("SMITHJOHN.pdf", "JOHN.pdf"),
+            ("JOHNSMITH.pdf", "JOHN.pdf"),
+            # Removing a name inside an ordinary word is the price of catching it
+            # in run-together names.
+            ("blacksmithing.pdf", "blacking.pdf"),
+        ],
+    )
+    def test_removes_a_longer_name_run_together_with_other_words(self, filename, expected):
+        assert strip_last_name(filename, "Smith") == expected
+
+    @pytest.mark.parametrize(
         ("filename", "last_name"),
         [
             ("client.pdf", "Li"),
             ("CLIENT.pdf", "Li"),
-            ("blacksmithing.pdf", "Smith"),
+            ("sleep.c", "Lee"),
         ],
     )
-    def test_leaves_letters_inside_a_longer_word(self, filename, last_name):
+    def test_leaves_a_short_name_inside_a_longer_word(self, filename, last_name):
         assert strip_last_name(filename, last_name) == filename
+
+    @pytest.mark.parametrize(
+        ("filename", "last_name", "expected"),
+        [
+            ("Garcia_hw1.pdf", "Garc\u00eda", "_hw1.pdf"),
+            ("garc\u00eda_hw1.pdf", "Garcia", "_hw1.pdf"),
+            ("obrien_hw1.pdf", "O'Brien", "_hw1.pdf"),
+            ("OBrienSean_hw1.pdf", "O\u2019Brien", "Sean_hw1.pdf"),
+        ],
+    )
+    def test_ignores_accents_and_apostrophes(self, filename, last_name, expected):
+        assert strip_last_name(filename, last_name) == expected
 
     def test_removes_every_part_of_a_hyphenated_name(self):
         assert strip_last_name("Tabuchi-Lee_hw1.pdf", "Tabuchi-Lee") == "-_hw1.pdf"
+
+    def test_removes_a_hyphenated_name_written_without_the_hyphen(self):
+        assert strip_last_name("tabuchilee_hw1.pdf", "Tabuchi-Lee") == "_hw1.pdf"
 
     def test_removes_every_part_of_a_spaced_name(self):
         assert strip_last_name("de_la_cruz_hw1.pdf", "De La Cruz") == "___hw1.pdf"
@@ -142,10 +179,17 @@ class TestUseCase:
         assert (result.processed_count, result.excluded_count, result.skipped_count) == (1, 1, 0)
 
     def test_student_without_an_anonymous_id_is_skipped(self, tmp_path: Path):
-        result, files = run(tmp_path, {"GoneAlex_999_2_b.pdf": b"b"})
+        result, files = run(tmp_path, {"GoneAlex_999_2_b.pdf": b"b"}, consented_ids=(101, 999))
 
         assert files == {}
         assert (result.processed_count, result.skipped_count) == (0, 1)
+
+    def test_declined_student_without_an_anonymous_id_is_excluded(self, tmp_path: Path):
+        # The pipeline only maps consenting students, so a declined student has no ID.
+        result, files = run(tmp_path, {"JonesDana_103_2_b.pdf": b"b"})
+
+        assert files == {}
+        assert (result.excluded_count, result.skipped_count) == (1, 0)
 
     def test_student_without_a_known_last_name_is_skipped(self, tmp_path: Path):
         result, files = run(tmp_path, {"SmithJohn_101_1_smith.pdf": b"a"}, last_names=())

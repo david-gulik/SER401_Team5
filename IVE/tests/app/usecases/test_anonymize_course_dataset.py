@@ -1,4 +1,6 @@
 import json
+import os
+import time
 import zipfile
 from pathlib import Path
 
@@ -6,6 +8,7 @@ import pytest
 
 from GAVEL.app.dtos.consent_decision import ConsentStatus
 from GAVEL.app.dtos.course_summary import AnonymizationStatus
+from GAVEL.app.usecases import list_workspace_courses
 from GAVEL.app.usecases.anonymize_assignment_submissions import (
     AnonymizeAssignmentSubmissionsUseCase,
 )
@@ -947,7 +950,7 @@ class TestAssignmentSubmissions:
             assert len(archive.namelist()) == 1
         report = result.assignment_submissions
         assert report.processed_count == 1
-        assert report.skipped_count + report.excluded_count == 1
+        assert (report.excluded_count, report.skipped_count) == (1, 0)
 
     def test_without_a_roster_the_last_name_comes_from_the_sidecar(
         self, use_case, course_dir: Path
@@ -1003,8 +1006,30 @@ class TestAssignmentSubmissions:
             return course.status
 
         assert status() is AnonymizationStatus.UP_TO_DATE
-        write_assignment_submissions(course_dir, {"StudentTest_100001_9_new.pdf": b"new"})
+        zip_path = write_assignment_submissions(
+            course_dir, {"StudentTest_100001_9_new.pdf": b"new"}
+        )
+        later = time.time() + 60
+        os.utime(zip_path, (later, later))
         assert status() is AnonymizationStatus.OUT_OF_DATE
+
+    def test_listing_courses_does_not_hash_the_zip(
+        self, use_case, course_dir: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        zip_path = write_assignment_submissions(course_dir)
+        use_case.execute(AnonymizeCourseDatasetRequest(snapshot_dir=course_dir, seed=42))
+        hashed: list[Path] = []
+        real_sha256_of = list_workspace_courses.sha256_of
+
+        def spy(path: Path) -> str:
+            hashed.append(Path(path))
+            return real_sha256_of(path)
+
+        monkeypatch.setattr(list_workspace_courses, "sha256_of", spy)
+        ListWorkspaceCoursesUseCase().execute(ListWorkspaceCoursesRequest(course_dir.parents[1]))
+
+        assert hashed
+        assert zip_path not in hashed
 
     def test_newly_downloaded_submissions_make_the_course_out_of_date(
         self, use_case, course_dir: Path

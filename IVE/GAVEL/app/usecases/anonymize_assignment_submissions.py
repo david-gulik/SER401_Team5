@@ -8,13 +8,18 @@ Differences from palantir, each asserted in
 ``tests/app/usecases/test_assignment_submissions_parity.py``:
 
 * ``@author`` lines are masked in ``.java`` files as well as ``.c`` and ``.h``.
+* The mask stops before a ``*/`` on the same line, so a one-line block comment
+  stays closed and the file still compiles. palantir masks to the end of the
+  line.
 * The resubmission suffixes ``-N`` and `` (N)`` are only removed when they sit
   directly before a ``.``; palantir's patterns leave the ``.`` unescaped and
   also eat one character after the digits.
-* The student's last name is removed from the submitted filename only where it
-  stands as a word of its own, and the text before it is kept. palantir cuts
-  everything up to and including the first place the letters appear, so
-  ``client.pdf`` from a student named Li becomes ``ent.pdf``.
+* The student's last name is removed from the submitted filename wherever it
+  appears, and the text before it is kept. palantir cuts everything up to and
+  including the first place the letters appear. A last name of three letters
+  or fewer is only removed where it stands as a word of its own, so
+  ``client.pdf`` from a student named Li stays ``client.pdf`` where palantir
+  writes ``ent.pdf``.
 * A file from a student with no anonymous ID is left out and counted, where
   palantir stops with an error.
 """
@@ -23,6 +28,7 @@ from __future__ import annotations
 
 import re
 import shutil
+import unicodedata
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,10 +39,14 @@ MASKED_SOURCE_SUFFIXES = frozenset({".c", ".h", ".java"})
 # Stands in for the Canvas attachment ID, as in palantir's output.
 ATTACHMENT_ID_PLACEHOLDER = "000000000"
 
-_AUTHOR_LINE = re.compile(rb"@author[^\r\n]*")
+# Up to the end of the line, or to a "*/" that closes the comment on it.
+_AUTHOR_LINE = re.compile(rb"@author(?:(?!\s*\*/)[^\r\n])*")
 _DASH_NUMBER_SUFFIX = re.compile(r"-\d+\.")
 _PAREN_NUMBER_SUFFIX = re.compile(r" \(\d+\)\.")
 _NAME_PART_SEPARATORS = re.compile(r"[\s\-]+")
+_APOSTROPHES = re.compile(r"['\u2019`]")
+# Names this short are often letters inside ordinary words ("Li" in "client").
+_SHORT_NAME_LENGTH = 3
 
 
 @dataclass(frozen=True)
@@ -76,33 +86,53 @@ def anonymous_name_prefix(anonymous_id: int) -> str:
 
 def mask_author_lines(content: bytes) -> bytes:
     """Replace everything from ``@author`` to the end of its line with
-    ``@author MASKED``, keeping line endings and every other byte."""
+    ``@author MASKED``, keeping line endings and every other byte.
+
+    A ``*/`` later on the line, and the spaces before it, are kept, so
+    ``/* @author Name */`` stays a closed comment.
+    """
     return _AUTHOR_LINE.sub(b"@author MASKED", content)
 
 
 def strip_last_name(filename: str, last_name: str) -> str:
     """Remove a student's last name from the filename they submitted.
 
-    Every part of a hyphenated or spaced last name is removed. A part is only
-    removed where it stands as its own word: next to the start or end of the
-    name, a character that is not a letter, or a lower-to-upper case change
-    (``SmithJohn_hw1.pdf``). Letters inside a longer word are left alone.
+    Every part of a hyphenated or spaced last name is removed, ignoring case,
+    accents and apostrophes, so ``García`` matches ``garcia_hw1.pdf`` and
+    ``O'Brien`` matches ``obrien_hw1.pdf``. A part of four or more letters is
+    removed wherever it appears, including run together with other words
+    (``smithjohn_hw1.pdf``). A shorter part is only removed where it stands as
+    its own word: next to the start or end of the name, a character that is not
+    a letter, or a lower-to-upper case change (``LiWei_hw1.pdf``).
     """
     parts = [part for part in _NAME_PART_SEPARATORS.split(last_name) if part]
-    for part in sorted(parts, key=len, reverse=True):
-        filename = _remove_word(filename, part)
+    spellings = {*parts, *(_APOSTROPHES.sub("", part) for part in parts)}
+    for spelling in sorted(spellings, key=len, reverse=True):
+        filename = _remove_word(filename, spelling)
     return filename
 
 
+def _fold(text: str) -> str:
+    """``text`` in lower case without accents, one character for each of ``text``'s."""
+    return "".join(unicodedata.normalize("NFKD", c)[0].lower()[0] for c in text)
+
+
 def _remove_word(text: str, word: str) -> str:
+    folded_text, folded_word = _fold(text), _fold(word)
+    if not folded_word:
+        return text
+    anywhere = len(folded_word) > _SHORT_NAME_LENGTH
     kept: list[str] = []
     position = 0
-    for match in re.finditer(re.escape(word), text, flags=re.IGNORECASE):
-        start, end = match.span()
-        if start < position or not _stands_alone(text, start, end):
-            continue
-        kept.append(text[position:start])
-        position = end
+    start = folded_text.find(folded_word)
+    while start != -1:
+        end = start + len(folded_word)
+        if anywhere or _stands_alone(text, start, end):
+            kept.append(text[position:start])
+            position = end
+            start = folded_text.find(folded_word, end)
+        else:
+            start = folded_text.find(folded_word, start + 1)
     kept.append(text[position:])
     return "".join(kept)
 
@@ -182,11 +212,11 @@ class AnonymizeAssignmentSubmissionsUseCase:
                     continue
                 canvas_id, filename = parsed
 
-                if canvas_id not in id_map:
-                    skipped += 1
-                    continue
                 if canvas_id not in consented:
                     excluded += 1
+                    continue
+                if canvas_id not in id_map:
+                    skipped += 1
                     continue
                 last_name = last_names.get(canvas_id, "").strip()
                 if not last_name:
