@@ -100,7 +100,7 @@ class DownloadAssignmentSubmissionsUseCase:
                 for attachment in submission.attachments:
                     try:
                         content = self._canvas_client.fetch_attachment_bytes(attachment.url)
-                    except Exception as exc: 
+                    except Exception as exc:  # noqa: BLE001 - one bad attachment must not lose the rest
                         log.warning(
                             "Could not download attachment %s for user %s: %s",
                             attachment.id,
