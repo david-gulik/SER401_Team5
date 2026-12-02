@@ -1,10 +1,17 @@
 import json
+import os
+import time
+import zipfile
 from pathlib import Path
 
 import pytest
 
 from GAVEL.app.dtos.consent_decision import ConsentStatus
 from GAVEL.app.dtos.course_summary import AnonymizationStatus
+from GAVEL.app.usecases import list_workspace_courses
+from GAVEL.app.usecases.anonymize_assignment_submissions import (
+    AnonymizeAssignmentSubmissionsUseCase,
+)
 from GAVEL.app.usecases.anonymize_consent_form import AnonymizeConsentFormUseCase
 from GAVEL.app.usecases.anonymize_course_dataset import (
     AnonymizeCourseDatasetRequest,
@@ -63,6 +70,7 @@ def make_use_case(**overrides) -> AnonymizeCourseDatasetUseCase:
         "gradescope_reader": YamlGradescopeReader(),
         "anonymize_gradescope_use_case": AnonymizeGradescopeSubmissionsUseCase(),
         "anonymize_gradescope_yml_use_case": AnonymizeGradescopeYMLUseCase(),
+        "anonymize_assignment_submissions_use_case": AnonymizeAssignmentSubmissionsUseCase(),
     }
     return AnonymizeCourseDatasetUseCase(**{**parts, **overrides})
 
@@ -850,6 +858,209 @@ class TestPartialFailures:
             .courses
         )
         assert course.status is AnonymizationStatus.OUT_OF_DATE
+
+
+def write_assignment_submissions(
+    snapshot_dir: Path, files: dict[str, bytes] | None = None, *, sidecar: bool = True
+) -> Path:
+    """A Canvas assignment's uploads as the download writes them; returns the zip."""
+    assignment_dir = snapshot_dir / "original" / "assignments" / "7216983_m1"
+    assignment_dir.mkdir(parents=True, exist_ok=True)
+    if files is None:
+        files = {
+            "StudentTest_100001_5001_student_hw1.c": b"// @author Test Student\nint x;\n",
+            "StudentTest_100001_5002_report.pdf": b"%PDF Test Student",
+        }
+    zip_path = assignment_dir / "submissions.zip"
+    with zipfile.ZipFile(zip_path, "w") as archive:
+        for name, content in files.items():
+            archive.writestr(name, content)
+    if sidecar:
+        (assignment_dir / "submissions.json").write_text(
+            json.dumps(
+                [
+                    {
+                        "user_id": 100001,
+                        "sortable_name": "Student, Test",
+                        "late": False,
+                        "attachment_id": 5001,
+                        "display_name": "student_hw1.c",
+                        "saved_as": "StudentTest_100001_5001_student_hw1.c",
+                    }
+                ]
+            ),
+            encoding="utf-8",
+        )
+    return zip_path
+
+
+class TestAssignmentSubmissions:
+    @pytest.fixture
+    def course_dir(self, tmp_path: Path) -> Path:
+        course_dir = tmp_path / "courses" / "ser222_26f_11111"
+        write_consent_form(course_dir)
+        write_roster(course_dir)
+        return course_dir
+
+    @staticmethod
+    def anonymous_id(course_dir: Path) -> str:
+        roster = (course_dir / "anonymized" / "roster.csv").read_text(encoding="utf-8")
+        return roster.splitlines()[1].split(",")[0]
+
+    def test_zip_is_anonymized_under_the_same_assignment_folder(self, use_case, course_dir: Path):
+        write_assignment_submissions(course_dir)
+
+        result = use_case.execute(AnonymizeCourseDatasetRequest(snapshot_dir=course_dir, seed=42))
+
+        anon = self.anonymous_id(course_dir)
+        output_dir = course_dir / "anonymized" / "assignments" / "7216983_m1"
+        with zipfile.ZipFile(output_dir / "submissions.zip") as archive:
+            files = {info.filename: archive.read(info) for info in archive.infolist()}
+        assert files == {
+            f"anon{anon}anon_{anon}_000000000__hw1.c": b"// @author MASKED\nint x;\n",
+            f"anon{anon}anon_{anon}_000000000_report.pdf": b"%PDF Test Student",
+        }
+        assert sorted(p.name for p in (output_dir / "extracted").iterdir()) == sorted(files)
+        report = result.assignment_submissions
+        assert (report.assignment_count, report.processed_count) == (1, 2)
+        assert (report.skipped_count, report.excluded_count) == (0, 0)
+        assert report.unscrubbed_count == 1
+
+    def test_sidecar_is_not_copied_into_anonymized(self, use_case, course_dir: Path):
+        write_assignment_submissions(course_dir)
+
+        use_case.execute(AnonymizeCourseDatasetRequest(snapshot_dir=course_dir, seed=42))
+
+        assert not list((course_dir / "anonymized").rglob("submissions.json"))
+
+    def test_declined_student_has_no_files(self, use_case, course_dir: Path):
+        write_consent_form_with_declined_student(course_dir)
+        write_assignment_submissions(
+            course_dir,
+            {
+                "StudentTest_100001_1_a.pdf": b"a",
+                "StudentDeclined_100002_2_b.pdf": b"b",
+            },
+        )
+
+        result = use_case.execute(AnonymizeCourseDatasetRequest(snapshot_dir=course_dir, seed=42))
+
+        output_zip = course_dir / "anonymized" / "assignments" / "7216983_m1" / "submissions.zip"
+        with zipfile.ZipFile(output_zip) as archive:
+            assert len(archive.namelist()) == 1
+        report = result.assignment_submissions
+        assert report.processed_count == 1
+        assert (report.excluded_count, report.skipped_count) == (1, 0)
+
+    def test_without_a_roster_the_last_name_comes_from_the_sidecar(
+        self, use_case, course_dir: Path
+    ):
+        (course_dir / "original" / "roster.csv").unlink()
+        write_assignment_submissions(course_dir)
+
+        result = use_case.execute(AnonymizeCourseDatasetRequest(snapshot_dir=course_dir, seed=42))
+
+        output_zip = course_dir / "anonymized" / "assignments" / "7216983_m1" / "submissions.zip"
+        with zipfile.ZipFile(output_zip) as archive:
+            names = archive.namelist()
+        assert result.assignment_submissions.processed_count == 2
+        assert not any("student" in name.lower() for name in names)
+
+    def test_without_a_roster_or_sidecar_the_files_are_skipped(self, use_case, course_dir: Path):
+        (course_dir / "original" / "roster.csv").unlink()
+        write_assignment_submissions(course_dir, sidecar=False)
+
+        result = use_case.execute(AnonymizeCourseDatasetRequest(snapshot_dir=course_dir, seed=42))
+
+        report = result.assignment_submissions
+        assert (report.processed_count, report.skipped_count) == (0, 2)
+
+    def test_no_submission_zips_reports_zero(self, use_case, course_dir: Path):
+        result = use_case.execute(AnonymizeCourseDatasetRequest(snapshot_dir=course_dir, seed=42))
+
+        assert result.assignment_submissions.assignment_count == 0
+        assert not (course_dir / "anonymized" / "assignments").exists()
+
+    def test_zip_hash_is_recorded_as_a_source(self, use_case, course_dir: Path):
+        zip_path = write_assignment_submissions(course_dir)
+
+        use_case.execute(AnonymizeCourseDatasetRequest(snapshot_dir=course_dir, seed=42))
+
+        anonymization = load_manifest(course_dir / "manifest.json").anonymization
+        source = anonymization.source("original/assignments/7216983_m1/submissions.zip")
+        assert source is not None
+        assert source.sha256 == sha256_of(zip_path)
+
+    def test_downloading_different_submissions_makes_the_course_out_of_date(
+        self, use_case, course_dir: Path
+    ):
+        write_assignment_submissions(course_dir)
+        use_case.execute(AnonymizeCourseDatasetRequest(snapshot_dir=course_dir, seed=42))
+
+        def status() -> AnonymizationStatus:
+            (course,) = (
+                ListWorkspaceCoursesUseCase()
+                .execute(ListWorkspaceCoursesRequest(course_dir.parents[1]))
+                .courses
+            )
+            return course.status
+
+        assert status() is AnonymizationStatus.UP_TO_DATE
+        zip_path = write_assignment_submissions(
+            course_dir, {"StudentTest_100001_9_new.pdf": b"new"}
+        )
+        later = time.time() + 60
+        os.utime(zip_path, (later, later))
+        assert status() is AnonymizationStatus.OUT_OF_DATE
+
+    def test_listing_courses_does_not_hash_the_zip(
+        self, use_case, course_dir: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        zip_path = write_assignment_submissions(course_dir)
+        use_case.execute(AnonymizeCourseDatasetRequest(snapshot_dir=course_dir, seed=42))
+        hashed: list[Path] = []
+        real_sha256_of = list_workspace_courses.sha256_of
+
+        def spy(path: Path) -> str:
+            hashed.append(Path(path))
+            return real_sha256_of(path)
+
+        monkeypatch.setattr(list_workspace_courses, "sha256_of", spy)
+        ListWorkspaceCoursesUseCase().execute(ListWorkspaceCoursesRequest(course_dir.parents[1]))
+
+        assert hashed
+        assert zip_path not in hashed
+
+    def test_newly_downloaded_submissions_make_the_course_out_of_date(
+        self, use_case, course_dir: Path
+    ):
+        use_case.execute(AnonymizeCourseDatasetRequest(snapshot_dir=course_dir, seed=42))
+        write_assignment_submissions(course_dir)
+
+        (course,) = (
+            ListWorkspaceCoursesUseCase()
+            .execute(ListWorkspaceCoursesRequest(course_dir.parents[1]))
+            .courses
+        )
+        assert course.status is AnonymizationStatus.OUT_OF_DATE
+
+    def test_an_unreadable_zip_is_reported_and_leaves_nothing_behind(
+        self, use_case, course_dir: Path
+    ):
+        zip_path = write_assignment_submissions(course_dir)
+        zip_path.write_bytes(b"not a zip")
+
+        result = use_case.execute(AnonymizeCourseDatasetRequest(snapshot_dir=course_dir, seed=42))
+
+        assert [(f.path, f.error) for f in result.failures] == [
+            ("assignments/7216983_m1/submissions.zip", "BadZipFile")
+        ]
+        output_dir = course_dir / "anonymized" / "assignments" / "7216983_m1"
+        assert not (output_dir / "submissions.zip").exists()
+        assert not (output_dir / "extracted").exists()
+        assert (course_dir / "anonymized" / "roster.csv").is_file()
+        anonymization = load_manifest(course_dir / "manifest.json").anonymization
+        assert anonymization.source("original/assignments/7216983_m1/submissions.zip") is None
 
 
 def write_export_zip(course_dir: Path, module: str = "m1") -> Path:

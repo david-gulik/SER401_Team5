@@ -11,6 +11,11 @@ from typing import TypeVar
 
 from GAVEL.app.dtos.asu_roster import RosterStudent
 from GAVEL.app.dtos.consent_decision import ConsentDecision
+from GAVEL.app.usecases.anonymize_assignment_submissions import (
+    AnonymizeAssignmentSubmissionsRequest,
+    AnonymizeAssignmentSubmissionsResult,
+    AnonymizeAssignmentSubmissionsUseCase,
+)
 from GAVEL.app.usecases.anonymize_consent_form import (
     AnonymizeConsentFormRequest,
     AnonymizeConsentFormUseCase,
@@ -45,6 +50,9 @@ from GAVEL.app.usecases.generate_anonymous_id_map import (
     GenerateAnonymousIdMapUseCase,
 )
 from GAVEL.app.workspace.layout import (
+    ASSIGNMENT_SUBMISSIONS_FILE,
+    ASSIGNMENT_SUBMISSIONS_JSON_FILE,
+    EXTRACTED_DIR,
     RUBRIC_DEFINITION_FILE,
     SUBMISSIONS_DIR,
     CourseFolder,
@@ -86,6 +94,20 @@ class ArtifactReport:
 
 
 @dataclass(frozen=True)
+class AssignmentSubmissionsReport:
+    """Counts of the files students uploaded to Canvas assignments."""
+
+    # Assignment folders whose submissions.zip was anonymized.
+    assignment_count: int = 0
+    processed_count: int = 0
+    skipped_count: int = 0
+    excluded_count: int = 0
+    # Files written with their contents copied byte for byte (PDFs, for
+    # example), which can still hold a name typed inside the document.
+    unscrubbed_count: int = 0
+
+
+@dataclass(frozen=True)
 class ArtifactFailure:
     """An input the run could not anonymize.
 
@@ -111,6 +133,7 @@ class AnonymizeCourseDatasetResult:
     # never submitted the consent form.
     consent_decisions: tuple[ConsentDecision, ...]
     failures: tuple[ArtifactFailure, ...] = ()
+    assignment_submissions: AssignmentSubmissionsReport = AssignmentSubmissionsReport()
 
     def failure(self, path: str) -> ArtifactFailure | None:
         return next((f for f in self.failures if f.path == path), None)
@@ -174,6 +197,7 @@ class AnonymizeCourseDatasetUseCase:
         gradescope_reader: YamlGradescopeReader,
         anonymize_gradescope_use_case: AnonymizeGradescopeSubmissionsUseCase,
         anonymize_gradescope_yml_use_case: AnonymizeGradescopeYMLUseCase,
+        anonymize_assignment_submissions_use_case: AnonymizeAssignmentSubmissionsUseCase,
     ) -> None:
         self._consent_form_reader = consent_form_reader
         self._downselect_use_case = downselect_use_case
@@ -188,6 +212,7 @@ class AnonymizeCourseDatasetUseCase:
         self._gradescope_reader = gradescope_reader
         self._anonymize_gradescope_use_case = anonymize_gradescope_use_case
         self._anonymize_gradescope_yml_use_case = anonymize_gradescope_yml_use_case
+        self._anonymize_assignment_submissions_use_case = anonymize_assignment_submissions_use_case
 
     def execute(
         self,
@@ -213,6 +238,8 @@ class AnonymizeCourseDatasetUseCase:
         # One rubric_assessments.json per assignment folder; see docs/workspace_layout.md.
         rubric_files = sorted(assignments_dir.rglob("rubric_assessments.json"))
         rubric_definition_files = [p.parent / RUBRIC_DEFINITION_FILE for p in rubric_files]
+        # The files students uploaded to a Canvas assignment, one zip per assignment folder.
+        canvas_submission_zips = sorted(assignments_dir.glob(f"*/{ASSIGNMENT_SUBMISSIONS_FILE}"))
 
         # A module's Gradescope export is tracked by its zip, which stands for
         # everything extracted from it.
@@ -229,6 +256,7 @@ class AnonymizeCourseDatasetUseCase:
                 gradebook_path,
                 *rubric_files,
                 *rubric_definition_files,
+                *canvas_submission_zips,
                 *submission_zips,
             )
             if path.exists()
@@ -388,6 +416,32 @@ class AnonymizeCourseDatasetUseCase:
 
         rubric_processed = sum(len(result.assessments) for result in rubric_results)
 
+        submission_results: list[AnonymizeAssignmentSubmissionsResult] = []
+        if canvas_submission_zips:
+            last_names = _last_names_by_canvas_id(roster_students or (), sis_to_canvas)
+        for zip_path in canvas_submission_zips:
+            assignment_output_dir = output_dir / "assignments" / zip_path.parent.name
+            submission_result = failures.attempt(
+                self._anonymize_assignment_submissions_use_case.execute,
+                AnonymizeAssignmentSubmissionsRequest(
+                    input_zip=zip_path,
+                    output_zip=assignment_output_dir / ASSIGNMENT_SUBMISSIONS_FILE,
+                    extracted_dir=assignment_output_dir / EXTRACTED_DIR,
+                    consented_ids=consent_result.consented_ids,
+                    id_map=id_map,
+                    last_names=tuple(
+                        {**_sidecar_last_names(zip_path.parent), **last_names}.items()
+                    ),
+                ),
+                inputs=(zip_path,),
+                outputs=(
+                    assignment_output_dir / ASSIGNMENT_SUBMISSIONS_FILE,
+                    assignment_output_dir / EXTRACTED_DIR,
+                ),
+            )
+            if submission_result is not None:
+                submission_results.append(submission_result)
+
         if submissions_dir.exists():
             self._anonymize_submissions(
                 submissions_dir,
@@ -429,6 +483,13 @@ class AnonymizeCourseDatasetUseCase:
             ),
             consent_decisions=consent_result.decisions,
             failures=tuple(failures.failures),
+            assignment_submissions=AssignmentSubmissionsReport(
+                assignment_count=len(submission_results),
+                processed_count=sum(r.processed_count for r in submission_results),
+                skipped_count=sum(r.skipped_count for r in submission_results),
+                excluded_count=sum(r.excluded_count for r in submission_results),
+                unscrubbed_count=sum(r.unscrubbed_count for r in submission_results),
+            ),
         )
 
     def _write_roster(
@@ -692,6 +753,47 @@ class AnonymizeCourseDatasetUseCase:
             )
 
 
+def _last_names_by_canvas_id(
+    roster_students: Iterable[RosterStudent], sis_to_canvas: dict[int, int]
+) -> dict[int, str]:
+    """Each roster student's last name, keyed by the Canvas ID their consent form row gives."""
+    last_names: dict[int, str] = {}
+    for student in roster_students:
+        try:
+            canvas_id = sis_to_canvas[int(student.id)]
+        except (KeyError, ValueError):
+            continue
+        last_names[canvas_id] = student.last_name
+    return last_names
+
+
+def _sidecar_last_names(assignment_dir: Path) -> dict[int, str]:
+    """Last names from the download's ``submissions.json``, for students the roster lacks.
+
+    Canvas's sortable name is "Last, First". The sidecar is read only for
+    this; it is never copied into ``anonymized/``.
+    """
+    sidecar = assignment_dir / ASSIGNMENT_SUBMISSIONS_JSON_FILE
+    try:
+        rows = json.loads(sidecar.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    last_names: dict[int, str] = {}
+    if not isinstance(rows, list):
+        return last_names
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        last_name = str(row.get("sortable_name") or "").split(",")[0].strip()
+        try:
+            canvas_id = int(row["user_id"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if last_name:
+            last_names[canvas_id] = last_name
+    return last_names
+
+
 def _course_folder(snapshot_dir: Path) -> CourseFolder | None:
     """The course folder being anonymized, or None for a folder not named like one.
 
@@ -721,4 +823,5 @@ def build_anonymize_course_dataset_use_case() -> AnonymizeCourseDatasetUseCase:
         gradescope_reader=YamlGradescopeReader(),
         anonymize_gradescope_use_case=AnonymizeGradescopeSubmissionsUseCase(),
         anonymize_gradescope_yml_use_case=AnonymizeGradescopeYMLUseCase(),
+        anonymize_assignment_submissions_use_case=AnonymizeAssignmentSubmissionsUseCase(),
     )

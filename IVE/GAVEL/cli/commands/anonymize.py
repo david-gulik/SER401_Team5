@@ -82,6 +82,18 @@ def handle_anonymize_run(ctx: AppContext, args: Namespace) -> int:
         f"{result.rubric_assessment.skipped_count} skipped, "
         f"{result.rubric_assessment.excluded_count} excluded"
     )
+    submissions = result.assignment_submissions
+    print(
+        f"Assignment submissions: "
+        f"{submissions.processed_count} file(s) processed, "
+        f"{submissions.skipped_count} skipped, "
+        f"{submissions.excluded_count} excluded"
+    )
+    if submissions.unscrubbed_count:
+        print(
+            f"  {submissions.unscrubbed_count} file(s) were copied without content "
+            "scrubbing and can still hold a name inside the document"
+        )
 
     if result.failures:
         print(

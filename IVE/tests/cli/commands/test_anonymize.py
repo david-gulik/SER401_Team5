@@ -137,6 +137,7 @@ def test_successful_run_returns_0_and_prints_summary(
     assert "Roster:" in captured.out
     assert "Gradebook:" in captured.out
     assert "Rubric assessments:" in captured.out
+    assert "Assignment submissions: 0 file(s) processed, 0 skipped, 0 excluded" in captured.out
 
     assert (snapshot_dir / "anonymized" / "consent_form.csv").exists()
     assert (snapshot_dir / "anonymized" / "roster.csv").exists()

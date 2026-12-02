@@ -36,8 +36,15 @@ This layout was agreed with Dr. Acuña on 2026-09-10.
 └── runs/                              # reserved: autograder executions and comparisons
 ```
 
-`original/` and `anonymized/` have exactly the same shape. Sharing a course
-means zipping the course folder and deleting `original/` first.
+`original/` and `anonymized/` have exactly the same shape, with one exception:
+an assignment's `submissions.json` holds names and Canvas IDs and is never
+written to `anonymized/`. Sharing a course means zipping the course folder and
+deleting `original/` first.
+
+In `anonymized/`, an assignment's `submissions.zip` and `extracted/` hold only
+consenting students' files, renamed to
+`anon<anon id>anon_<anon id>_000000000_<submitted filename>`. See
+`docs/anonymize_dataset.md` §8.
 
 Gradescope data is in `gradescope_submissions/`, not `submissions/`, so it is not
 mistaken for the Canvas data in `assignments/` (agreed with Dr. Acuña on 2026-10-29).

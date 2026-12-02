@@ -18,7 +18,13 @@ from PyQt6.QtWidgets import (
 
 from GAVEL.app.dtos.course_summary import CourseSummary
 from GAVEL.app.usecases.anonymize_course_dataset import AnonymizeCourseDatasetResult
-from GAVEL.app.workspace.layout import ANONYMIZED_DIR, GRADEBOOK_FILE, ROSTER_FILE
+from GAVEL.app.workspace.layout import (
+    ANONYMIZED_DIR,
+    ASSIGNMENT_SUBMISSIONS_FILE,
+    GRADEBOOK_FILE,
+    ROSTER_FILE,
+    RUBRIC_ASSESSMENTS_FILE,
+)
 from GAVEL.pages.sanitize.viewmodel import (
     RunState,
     SanitizeUiState,
@@ -97,7 +103,7 @@ def result_rows(
             rows.append((label, str(report.processed_count), str(removed), "Students"))
 
     rubric_files = sum(
-        1 for f in course.files if f.path.startswith("assignments/") and f.original_at
+        1 for f in course.files if f.path.endswith(RUBRIC_ASSESSMENTS_FILE) and f.original_at
     )
     rubric = result.rubric_assessment
     if rubric_files == 0:
@@ -111,6 +117,7 @@ def result_rows(
                 f"Assessments across {rubric_files} file{'' if rubric_files == 1 else 's'}",
             )
         )
+    rows.append(_assignment_submissions_row(result, course))
     # Everything else that failed, one row each, after the summary rows.
     rows.extend(
         (failure.path, "—", "—", f"Failed ({failure.error}), not anonymized")
@@ -118,6 +125,31 @@ def result_rows(
         if failure.path not in (ROSTER_FILE, GRADEBOOK_FILE)
     )
     return rows
+
+
+def _assignment_submissions_row(
+    result: AnonymizeCourseDatasetResult, course: CourseSummary
+) -> tuple[str, str, str, str]:
+    label = "Assignment submissions"
+    zips = sum(
+        1 for f in course.files if f.path.endswith(ASSIGNMENT_SUBMISSIONS_FILE) and f.original_at
+    )
+    if zips == 0:
+        return (label, "—", "—", "None in original/")
+    report = result.assignment_submissions
+    note = f"Files across {zips} assignment{'' if zips == 1 else 's'}"
+    if report.unscrubbed_count:
+        count = report.unscrubbed_count
+        note += (
+            f"; {count} file{'' if count == 1 else 's'} copied without content scrubbing, "
+            "check for names inside"
+        )
+    return (
+        label,
+        str(report.processed_count),
+        str(report.skipped_count + report.excluded_count),
+        note,
+    )
 
 
 class AnonymizeCard(SectionCard):
