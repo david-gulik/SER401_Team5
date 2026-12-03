@@ -24,11 +24,15 @@ class CriterionScorePair:
 
 @dataclass(frozen=True)
 class HeatMapCell:
-    """How many students fell into one (criterion, disagreement category) cell."""
+    """How many students fell into one (criterion, disagreement category) cell.
+    ``students`` carries each contributing student's anonymized identifier
+    and scores.
+    """
 
     criterion: str
     category: DisagreementCategory
     count: int
+    students: tuple[CriterionScorePair, ...] = ()
 
 
 def aggregate_disagreement_counts(pairs: Sequence[CriterionScorePair]) -> tuple[HeatMapCell, ...]:
@@ -39,18 +43,22 @@ def aggregate_disagreement_counts(pairs: Sequence[CriterionScorePair]) -> tuple[
     combination with no students is left out rather than appearing with a
     count of 0.
     """
-    counts: dict[tuple[str, DisagreementCategory], int] = {}
+    students: dict[tuple[str, DisagreementCategory], list[CriterionScorePair]] = {}
     criteria_order: list[str] = []
     for pair in pairs:
         if pair.criterion not in criteria_order:
             criteria_order.append(pair.criterion)
         category = classify_disagreement(pair.human_points, pair.proxy_points)
-        key = (pair.criterion, category)
-        counts[key] = counts.get(key, 0) + 1
+        students.setdefault((pair.criterion, category), []).append(pair)
 
     return tuple(
-        HeatMapCell(criterion=criterion, category=category, count=counts[(criterion, category)])
+        HeatMapCell(
+            criterion=criterion,
+            category=category,
+            count=len(students[(criterion, category)]),
+            students=tuple(students[(criterion, category)]),
+        )
         for criterion in criteria_order
         for category in DisagreementCategory
-        if (criterion, category) in counts
+        if (criterion, category) in students
     )
