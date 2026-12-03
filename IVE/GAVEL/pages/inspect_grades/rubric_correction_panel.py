@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import QPoint, QRect, QSize, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QButtonGroup,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLayout,
     QRadioButton,
     QTextEdit,
     QVBoxLayout,
@@ -15,6 +16,82 @@ from PyQt6.QtWidgets import (
 from GAVEL.app.dtos.rubric_definition import RubricCriterionDefinition
 from GAVEL.theme.context import ThemeContext
 from GAVEL.ui_components.section_card import SectionCard
+
+
+class FlowLayout(QLayout):
+    def __init__(self, parent=None, margin=0, spacing=8):
+        super().__init__(parent)
+        self._items = []
+        self.setContentsMargins(margin, margin, margin, margin)
+        self.setSpacing(spacing)
+
+    def addItem(self, item):
+        self._items.append(item)
+        self.invalidate()
+
+    def count(self):
+        return len(self._items)
+
+    def itemAt(self, index):
+        return self._items[index] if 0 <= index < len(self._items) else None
+
+    def takeAt(self, index):
+        if 0 <= index < len(self._items):
+            item = self._items.pop(index)
+            self.invalidate()
+            return item
+        return None
+
+    def expandingDirections(self):
+        return Qt.Orientation(0)
+
+    def hasHeightForWidth(self):
+        return True
+
+    def heightForWidth(self, width):
+        return self._do_layout(QRect(0, 0, width, 0), True)
+
+    def setGeometry(self, rect):
+        super().setGeometry(rect)
+        self._do_layout(rect, False)
+
+    def sizeHint(self):
+        return self.minimumSize()
+
+    def minimumSize(self):
+        size = QSize()
+        for item in self._items:
+            size = size.expandedTo(item.minimumSize())
+
+        left, top, right, bottom = self.getContentsMargins()
+        return size + QSize(left + right, top + bottom)
+
+    def _do_layout(self, rect, test_only):
+        left, top, right, bottom = self.getContentsMargins()
+        area = rect.adjusted(left, top, -right, -bottom)
+
+        x = area.x()
+        y = area.y()
+        line_height = 0
+        spacing = self.spacing()
+
+        for item in self._items:
+            size = item.sizeHint()
+            next_x = x + size.width() + spacing
+
+            if next_x - spacing > area.right() and line_height > 0:
+                x = area.x()
+                y += line_height + spacing
+                next_x = x + size.width() + spacing
+                line_height = 0
+
+            if not test_only:
+                item.setGeometry(QRect(QPoint(x, y), size))
+
+            x = next_x
+            line_height = max(line_height, size.height())
+
+        return y + line_height - rect.y() + bottom
 
 
 class RubricCorrectionPanel(QWidget):
@@ -95,9 +172,11 @@ class RubricCorrectionPanel(QWidget):
             }}
         """)
 
-        self.grade_buttons_layout = QHBoxLayout(self.grade_options_box)
-        self.grade_buttons_layout.setContentsMargins(10, 10, 10, 10)
-        self.grade_buttons_layout.setSpacing(8)
+        self.grade_buttons_layout = FlowLayout(
+            self.grade_options_box,
+            margin=10,
+            spacing=8,
+        )
 
         self.grade_options_layout.addWidget(self.grade_options_box)
 
