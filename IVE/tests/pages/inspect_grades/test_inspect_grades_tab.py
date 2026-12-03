@@ -884,9 +884,7 @@ def test_selecting_proxy_mapping_updates_grade_matrix(qapp, theme, monkeypatch):
 
     assignment = vm.assignments[1]
     mapping_name = (
-        f"{COURSE.key.subject.lower()}"
-        f"{COURSE.key.catalog_number}"
-        f"_m{assignment.module_number}"
+        f"{COURSE.key.subject.lower()}{COURSE.key.catalog_number}_m{assignment.module_number}"
     )
 
     monkeypatch.setitem(MAPPINGS, mapping_name, object())

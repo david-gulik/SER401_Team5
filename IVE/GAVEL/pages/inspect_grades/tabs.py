@@ -8,6 +8,7 @@ from PyQt6.QtWidgets import (
     QPushButton,
     QWidget,
 )
+
 from GAVEL.app.usecases.proxy_grade.mappings.registry import MAPPINGS
 from GAVEL.app.workspace.layout import CourseFolder
 from GAVEL.core.base_tab import ScrollableTab
@@ -114,9 +115,7 @@ class InspectGradesTab(ScrollableTab):
         self.add_stretch()
 
         self.assignment_combo.currentIndexChanged.connect(self._on_assignment_changed)
-        self.proxy_mapping_combo.currentIndexChanged.connect(
-            self._on_proxy_mapping_changed
-        )
+        self.proxy_mapping_combo.currentIndexChanged.connect(self._on_proxy_mapping_changed)
         self.autograder_zip_combo.currentIndexChanged.connect(self._on_autograder_zip_changed)
 
         self._render_assignments()
@@ -185,7 +184,7 @@ class InspectGradesTab(ScrollableTab):
             proxy_scores_by_student=(
                 self._proxy_scores_by_student
                 if self._viewmodel.resolve_mapping_name() is not None
-                   and self._viewmodel.proxy_calculation_error is None
+                and self._viewmodel.proxy_calculation_error is None
                 else None
             ),
         )
@@ -203,9 +202,7 @@ class InspectGradesTab(ScrollableTab):
 
         self._viewmodel.select_proxy_mapping(mapping_name)
 
-        self._proxy_scores_by_student = (
-            self._viewmodel.calculated_proxy_scores()
-        )
+        self._proxy_scores_by_student = self._viewmodel.calculated_proxy_scores()
 
         self._render_grading_status()
         self._render_student_matrix()
@@ -222,9 +219,7 @@ class InspectGradesTab(ScrollableTab):
 
         self._render_grading_status()
 
-        self.rubric_correction_panel.setEnabled(
-            self._viewmodel.corrections_error is None
-        )
+        self.rubric_correction_panel.setEnabled(self._viewmodel.corrections_error is None)
 
         self._render_student_matrix()
         self._on_student_selected()
@@ -264,9 +259,7 @@ class InspectGradesTab(ScrollableTab):
         self.proxy_mapping_combo.blockSignals(True)
         self.proxy_mapping_combo.clear()
 
-        self.proxy_mapping_combo.addItem(
-            "Select a proxy grading configuration", None
-        )
+        self.proxy_mapping_combo.addItem("Select a proxy grading configuration", None)
 
         course = self._viewmodel.selected_course
         assignment = self._viewmodel.selected_assignment
@@ -275,10 +268,7 @@ class InspectGradesTab(ScrollableTab):
             module_number = assignment.module_number
 
             if module_number is not None:
-                course_name = (
-                    f"{course.key.subject.lower()}"
-                    f"{course.key.catalog_number}"
-                )
+                course_name = f"{course.key.subject.lower()}{course.key.catalog_number}"
                 expected_name = f"{course_name}_m{module_number}"
 
                 for mapping_name in sorted(MAPPINGS):
@@ -288,9 +278,7 @@ class InspectGradesTab(ScrollableTab):
                             mapping_name,
                         )
 
-        self.proxy_mapping_combo.setEnabled(
-            self.proxy_mapping_combo.count() > 1
-        )
+        self.proxy_mapping_combo.setEnabled(self.proxy_mapping_combo.count() > 1)
         self.proxy_mapping_combo.blockSignals(False)
 
     def _on_autograder_zip_changed(self, index: int) -> None:
