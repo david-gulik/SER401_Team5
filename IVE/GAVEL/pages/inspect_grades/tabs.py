@@ -9,7 +9,6 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from GAVEL.app.usecases.proxy_grade.mappings.registry import MAPPINGS
 from GAVEL.app.workspace.layout import CourseFolder
 from GAVEL.core.base_tab import ScrollableTab
 from GAVEL.pages.inspect_grades.grade_comparison_panel import GradeComparisonPanel
@@ -34,19 +33,7 @@ class InspectGradesTab(ScrollableTab):
         card = SectionCard(theme, "Assignment Selection")
 
         self.assignment_combo = QComboBox()
-        self.autograder_zip_combo = QComboBox()
-        self.autograder_zip_combo.setEnabled(False)
 
-        self.proxy_mapping_combo = QComboBox()
-        self.proxy_mapping_combo.setEnabled(False)
-        self.proxy_mapping_combo.setToolTip(
-            "Select the proxy grading configuration used to calculate "
-            "rubric scores for this assignment."
-        )
-
-        self.autograder_zip_combo.setToolTip(
-            "Select an available autograder ZIP for the current course."
-        )
         self.status_label = QLabel()
         self.status_label.setProperty("role", "text_muted")
         self.status_label.setWordWrap(True)
@@ -57,8 +44,6 @@ class InspectGradesTab(ScrollableTab):
         form_widget = QWidget()
         form = QFormLayout(form_widget)
         form.addRow("Assignment", self.assignment_combo)
-        form.addRow("Autograder ZIP (Proxy Grades)", self.autograder_zip_combo)
-        form.addRow("Proxy Grading Configuration", self.proxy_mapping_combo)
 
         card.add_row(form_widget)
         card.add_row(self.refresh_button)
@@ -115,12 +100,8 @@ class InspectGradesTab(ScrollableTab):
         self.add_stretch()
 
         self.assignment_combo.currentIndexChanged.connect(self._on_assignment_changed)
-        self.proxy_mapping_combo.currentIndexChanged.connect(self._on_proxy_mapping_changed)
-        self.autograder_zip_combo.currentIndexChanged.connect(self._on_autograder_zip_changed)
 
         self._render_assignments()
-        self._render_autograder_zips()
-        self._render_proxy_mappings()
 
     def set_course(self, course: CourseFolder | None) -> None:
         self._viewmodel.select_course(course)
@@ -130,8 +111,6 @@ class InspectGradesTab(ScrollableTab):
             "Select a student from the matrix to view grading details."
         )
         self._render_assignments()
-        self._render_autograder_zips()
-        self._render_proxy_mappings()
 
     def refresh(self) -> None:
         previous_assignment = self._viewmodel.selected_assignment
@@ -197,23 +176,10 @@ class InspectGradesTab(ScrollableTab):
                     self._viewmodel.corrections,
                 )
 
-    def _on_proxy_mapping_changed(self, index: int) -> None:
-        mapping_name = self.proxy_mapping_combo.itemData(index)
-
-        self._viewmodel.select_proxy_mapping(mapping_name)
-
-        self._proxy_scores_by_student = self._viewmodel.calculated_proxy_scores()
-
-        self._render_grading_status()
-        self._render_student_matrix()
-        self._on_student_selected()
-
     def _on_assignment_changed(self, index: int) -> None:
         assignment = self.assignment_combo.itemData(index)
 
         self._viewmodel.select_assignment(assignment)
-        self._render_autograder_zips()
-        self._render_proxy_mappings()
 
         self._proxy_scores_by_student = self._viewmodel.calculated_proxy_scores()
 
@@ -223,67 +189,6 @@ class InspectGradesTab(ScrollableTab):
 
         self._render_student_matrix()
         self._on_student_selected()
-
-    def _render_autograder_zips(self) -> None:
-        self.autograder_zip_combo.blockSignals(True)
-        self.autograder_zip_combo.clear()
-
-        if self._viewmodel.autograder_zip_error:
-            placeholder = "Could not load autograder ZIPs"
-        elif not self._viewmodel.available_autograder_zips:
-            placeholder = "No autograder ZIPs available"
-        else:
-            placeholder = "Select an autograder ZIP"
-
-        self.autograder_zip_combo.addItem(placeholder, None)
-
-        for zip_path in self._viewmodel.available_autograder_zips:
-            self.autograder_zip_combo.addItem(zip_path.name, zip_path)
-
-        selected_zip = self._viewmodel.selected_autograder_zip
-
-        if selected_zip is not None:
-            index = self.autograder_zip_combo.findData(selected_zip)
-            if index >= 0:
-                self.autograder_zip_combo.setCurrentIndex(index)
-
-        self.autograder_zip_combo.setEnabled(
-            self._viewmodel.selected_assignment is not None
-            and bool(self._viewmodel.available_autograder_zips)
-            and self._viewmodel.autograder_zip_error is None
-        )
-
-        self.autograder_zip_combo.blockSignals(False)
-
-    def _render_proxy_mappings(self) -> None:
-        self.proxy_mapping_combo.blockSignals(True)
-        self.proxy_mapping_combo.clear()
-
-        self.proxy_mapping_combo.addItem("Select a proxy grading configuration", None)
-
-        course = self._viewmodel.selected_course
-        assignment = self._viewmodel.selected_assignment
-
-        if course is not None and assignment is not None:
-            module_number = assignment.module_number
-
-            if module_number is not None:
-                course_name = f"{course.key.subject.lower()}{course.key.catalog_number}"
-                expected_name = f"{course_name}_m{module_number}"
-
-                for mapping_name in sorted(MAPPINGS):
-                    if mapping_name == expected_name:
-                        self.proxy_mapping_combo.addItem(
-                            mapping_name,
-                            mapping_name,
-                        )
-
-        self.proxy_mapping_combo.setEnabled(self.proxy_mapping_combo.count() > 1)
-        self.proxy_mapping_combo.blockSignals(False)
-
-    def _on_autograder_zip_changed(self, index: int) -> None:
-        zip_path = self.autograder_zip_combo.itemData(index)
-        self._viewmodel.select_autograder_zip(zip_path)
 
     def _on_criterion_selected(self, index: int) -> None:
         self.human_panel.select_criterion(index)

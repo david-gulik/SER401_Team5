@@ -55,27 +55,20 @@ class InspectGradesViewModel:
         self.gradebook: CanvasGradebook | None = None
         self.gradebook_error: str | None = None
         self.proxy_calculation_error: str | None = None
-        self.selected_proxy_mapping_name: str | None = None
 
         self.unmatched_submission_count = 0
         self.duplicate_submission_count = 0
         self.incomplete_submission_count = 0
 
-        self.available_autograder_zips: tuple[Path, ...] = ()
-        self.selected_autograder_zip: Path | None = None
-        self.autograder_zip_error: str | None = None
-
     def select_course(self, course: CourseFolder | None) -> None:
         self.selected_course = course
         self.selected_assignment = None
-        self.selected_proxy_mapping_name = None
         self.assignments = ()
         self.assignment_error = None
         self._clear_grades()
         self.corrections.clear()
         self.notes.clear()
         self.corrections_error = None
-        self._clear_autograder_zips()
 
         if course is None:
             return
@@ -87,8 +80,6 @@ class InspectGradesViewModel:
         except (MissingArtifactError, ManifestError, OSError) as exc:
             self.assignment_error = str(exc)
 
-        self._load_autograder_zips()
-
     def select_assignment(
         self,
         assignment: AssignmentEntry | None,
@@ -97,12 +88,10 @@ class InspectGradesViewModel:
             raise ValueError("Assignment does not belong to the selected course.")
 
         self.selected_assignment = assignment
-        self.selected_proxy_mapping_name = None
         self._clear_grades()
         self.corrections.clear()
         self.notes.clear()
         self.corrections_error = None
-        self.selected_autograder_zip = None
 
         if assignment is None or self.selected_course is None:
             return
@@ -209,18 +198,9 @@ class InspectGradesViewModel:
                     self.notes.clear()
                     self.corrections_error = f"Could not load saved corrections: {exc}"
 
-    def select_proxy_mapping(self, mapping_name: str | None) -> None:
-        if mapping_name is not None and mapping_name not in MAPPINGS:
-            raise ValueError("Proxy grading mapping is not registered.")
-
-        self.selected_proxy_mapping_name = mapping_name
-
     def resolve_mapping_name(self) -> str | None:
         if self.selected_course is None or self.selected_assignment is None:
             return None
-
-        if self.selected_proxy_mapping_name is not None:
-            return self.selected_proxy_mapping_name
 
         module_number = self.selected_assignment.module_number
         if module_number is None:
@@ -382,33 +362,3 @@ class InspectGradesViewModel:
         self.unmatched_submission_count = 0
         self.duplicate_submission_count = 0
         self.incomplete_submission_count = 0
-
-    def _clear_autograder_zips(self) -> None:
-        self.available_autograder_zips = ()
-        self.selected_autograder_zip = None
-        self.autograder_zip_error = None
-
-    def _load_autograder_zips(self) -> None:
-        if self.selected_course is None:
-            return
-
-        workspace = Workspace(self.selected_course.workspace_root)
-        directory = workspace.course_autograders_dir(self.selected_course.key)
-
-        try:
-            if directory.is_dir():
-                self.available_autograder_zips = tuple(
-                    sorted(
-                        path
-                        for path in directory.iterdir()
-                        if path.is_file() and path.suffix.lower() == ".zip"
-                    )
-                )
-        except OSError as exc:
-            self.autograder_zip_error = str(exc)
-
-    def select_autograder_zip(self, zip_path: Path | None) -> None:
-        if zip_path is not None and zip_path not in self.available_autograder_zips:
-            raise ValueError("Autograder ZIP is not available for this course.")
-
-        self.selected_autograder_zip = zip_path
