@@ -4,7 +4,6 @@ import os
 import shutil
 import stat
 import subprocess
-import sys
 import tempfile
 import time
 import zipfile
@@ -21,7 +20,6 @@ class Language(Enum):
 
 
 class AutograderRunFailed(RuntimeError):
-
     def __init__(
         self,
         message: str,
@@ -34,6 +32,7 @@ class AutograderRunFailed(RuntimeError):
         self.returncode = returncode
         self.stdout = stdout
         self.stderr = stderr
+
 
 def grade_one_submission(
     filename, config, lang, autograder_root, input_folder, output_folder, timeout=None
@@ -52,22 +51,16 @@ def grade_one_submission(
     log.info(f"Starting autograder for {Path(filename).name}...")
 
     # clone workspace
-    worker_root = tempfile.mkdtemp(
-        prefix=f"autograder_worker_{filename.split('.')[0]}_"
-    )
+    worker_root = tempfile.mkdtemp(prefix=f"autograder_worker_{filename.split('.')[0]}_")
 
     if lang == Language.JAVA:
-
         shutil.copytree(
             autograder_root,
             worker_root,
             dirs_exist_ok=True,
         )
 
-        worker_src_root = worker_root
-
     else:
-
         worker_autograder = Path(worker_root) / "autograder"
         worker_submission = Path(worker_root) / "submission"
         worker_results = Path(worker_root) / "results"
@@ -86,7 +79,6 @@ def grade_one_submission(
         worker_submission.mkdir(exist_ok=True)
         worker_results.mkdir(exist_ok=True)
 
-        worker_src_root = worker_root
     # shutil.copytree(autograder_root, worker_root, dirs_exist_ok=True)
     # worker_autograder = Path(worker_root) / "autograder"
     # worker_submission = Path(worker_root) / "submission"
@@ -107,11 +99,7 @@ def grade_one_submission(
     # worker_results.mkdir(exist_ok=True)
 
     # TODO: better version of extracting worker src files
-    config_proj_loc = (
-        config["project_location"]
-        .strip("/\\")
-        .replace("/", os.sep)
-    )
+    (config["project_location"].strip("/\\").replace("/", os.sep))
 
     if lang == Language.JAVA:
         project_location = config["project_location"]
@@ -119,7 +107,7 @@ def grade_one_submission(
         prefix = "/autograder/source/"
 
         if project_location.startswith(prefix):
-            project_location = project_location[len(prefix):]
+            project_location = project_location[len(prefix) :]
 
         project_location = project_location.strip("/\\")
         project_location = project_location.replace("/", os.sep)
@@ -188,10 +176,7 @@ def grade_one_submission(
             for req in required_files:
                 path = os.path.join(worker_src, req)
 
-                log.info(
-                    f"{req}: exists={os.path.exists(path)} "
-                    f"path={path}"
-                )
+                log.info(f"{req}: exists={os.path.exists(path)} path={path}")
             result = subprocess.run(
                 ["mvn", "-q", "compile", "exec:java"],
                 cwd=worker_root,
@@ -221,23 +206,14 @@ def grade_one_submission(
             with open(output_path, "w", encoding="utf-8") as out:
                 json.dump(parsed, out, indent=4)
 
-
         else:  # C autograder
-
-
             log_path = os.path.splitext(output_path)[0] + "_stdout.txt"
 
-
             results_path = os.path.join(
-
                 worker_root,
-
                 "results",
-
                 "results.json",
-
             )
-
 
             docker_cmd = [
                 "docker",
@@ -259,15 +235,12 @@ def grade_one_submission(
                 timeout=timeout,
             )
 
-
             with open(log_path, "w", encoding="utf-8") as out:
-
                 out.write(result.stdout)
 
                 out.write("\n=== STDERR ===\n")
 
                 out.write(result.stderr)
-
 
             if result.returncode != 0:
                 raise AutograderRunFailed(
@@ -281,21 +254,13 @@ def grade_one_submission(
                     result.stderr,
                 )
 
-
             if not os.path.exists(results_path):
-
                 raise AutograderRunFailed(
-
                     "Autograder produced no results.json",
-
                     result.returncode,
-
                     result.stdout,
-
                     result.stderr,
-
                 )
-
 
             shutil.copy(results_path, output_path)
 
@@ -404,7 +369,7 @@ def autograde_submissions_folder(
             f"Autograding complete! ({Path(input_folder).name} using autograder {Path(autograder_folder_arg).name}.)"
         )
         return time.perf_counter() - start
-    except Exception as exc:
+    except Exception:
         log.exception(
             f"Autograding failed!! "
             f"({Path(input_folder).name} using "
