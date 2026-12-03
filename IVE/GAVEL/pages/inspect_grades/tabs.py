@@ -403,11 +403,30 @@ class InspectGradesTab(ScrollableTab):
 
             proxy_scores = self._proxy_scores_by_student.get(int(student_id))
 
-            self.proxy_panel.display_criteria(rubric, proxy_scores)
+            human_scores = {score.criterion_id: score.points for score in assessment.criteria}
+
+            for criterion in rubric.criteria:
+                correction = self._viewmodel.get_correction(
+                    int(student_id),
+                    criterion.id,
+                )
+
+                if correction is not None:
+                    human_scores[criterion.id] = correction
+
+            self.proxy_panel.display_criteria(
+                rubric,
+                proxy_scores,
+                comparison_scores=human_scores,
+            )
 
             if proxy_scores is None:
-                self.proxy_panel.total_label.setText("Total: — (proxy grades unavailable)")
+                self.proxy_panel.total_label.setText("Total: —")
+                self.proxy_panel.total_label.setToolTip(
+                    "Proxy grades are unavailable for this student."
+                )
             else:
+                self.proxy_panel.total_label.setToolTip("")
                 proxy_total = sum(proxy_scores.values())
 
                 is_partial = any(criterion.id not in proxy_scores for criterion in rubric.criteria)
@@ -452,7 +471,13 @@ class InspectGradesTab(ScrollableTab):
 
         total = sum(score for score in scores.values() if score is not None)
 
-        self.human_panel.display_criteria(rubric, scores)
+        proxy_scores = self._proxy_scores_by_student.get(student_id)
+
+        self.human_panel.display_criteria(
+            rubric,
+            scores,
+            comparison_scores=proxy_scores,
+        )
 
         label = f"Total: {total:g} / {rubric.points_possible:g}"
 
@@ -545,6 +570,42 @@ class InspectGradesTab(ScrollableTab):
             )
 
         self._refresh_corrected_human_panel(student_id)
+
+        human_scores = {score.criterion_id: score.points for score in assessment.criteria}
+
+        for criterion in rubric.criteria:
+            correction = self._viewmodel.get_correction(
+                student_id,
+                criterion.id,
+            )
+
+            if correction is not None:
+                human_scores[criterion.id] = correction
+
+        proxy_scores = self._proxy_scores_by_student.get(student_id)
+
+        self.proxy_panel.display_criteria(
+            rubric,
+            proxy_scores,
+            comparison_scores=human_scores,
+        )
+
+        if self._selected_criterion_index is not None:
+            self.proxy_panel.select_criterion(self._selected_criterion_index)
+
+        if proxy_scores is None:
+            self.proxy_panel.total_label.setText("Total: —")
+            self.proxy_panel.total_label.setToolTip(
+                "Proxy grades are unavailable for this student."
+            )
+        else:
+            self.proxy_panel.total_label.setToolTip("")
+            proxy_total = sum(proxy_scores.values())
+            is_partial = any(criterion.id not in proxy_scores for criterion in rubric.criteria)
+            partial_label = " (partial)" if is_partial else ""
+            self.proxy_panel.total_label.setText(
+                f"Total: {proxy_total:g} / {rubric.points_possible:g}{partial_label}"
+            )
 
         self.student_grade_matrix.update_corrected_row(
             assessment,

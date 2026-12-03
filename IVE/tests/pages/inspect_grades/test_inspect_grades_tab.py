@@ -290,8 +290,8 @@ def test_selecting_student_updates_grade_comparison(qapp, theme):
     first_row = tab.human_panel.criteria_layout.itemAt(0).widget()
     second_row = tab.human_panel.criteria_layout.itemAt(1).widget()
 
-    assert first_row.layout().itemAt(1).widget().text() == "4 / 4"
-    assert second_row.layout().itemAt(1).widget().text() == "2 / 2"
+    assert first_row.layout().itemAt(2).widget().text() == "4 / 4"
+    assert second_row.layout().itemAt(2).widget().text() == "2 / 2"
 
     tab.student_grade_matrix.table.selectRow(1)
 
@@ -301,14 +301,14 @@ def test_selecting_student_updates_grade_comparison(qapp, theme):
     first_row = tab.human_panel.criteria_layout.itemAt(0).widget()
     second_row = tab.human_panel.criteria_layout.itemAt(1).widget()
 
-    assert first_row.layout().itemAt(1).widget().text() == "3 / 4"
-    assert second_row.layout().itemAt(1).widget().text() == "1 / 2"
+    assert first_row.layout().itemAt(2).widget().text() == "3 / 4"
+    assert second_row.layout().itemAt(2).widget().text() == "1 / 2"
 
     proxy_first = tab.proxy_panel.criteria_layout.itemAt(0).widget()
     proxy_second = tab.proxy_panel.criteria_layout.itemAt(1).widget()
 
-    assert proxy_first.layout().itemAt(1).widget().text() == "—"
-    assert proxy_second.layout().itemAt(1).widget().text() == "—"
+    assert proxy_first.layout().itemAt(2).widget().text() == "—"
+    assert proxy_second.layout().itemAt(2).widget().text() == "—"
 
     tab.deleteLater()
 
@@ -551,7 +551,7 @@ def test_correction_updates_human_panel_and_total(qapp, theme):
 
     corrected_card = tab.human_panel.criteria_layout.itemAt(1).widget()
 
-    assert corrected_card.layout().itemAt(1).widget().text() == "2 / 2"
+    assert corrected_card.layout().itemAt(2).widget().text() == "2 / 2"
     assert corrected_card.property("selected") == "true"
 
     assessment = next(a for a in vm.human_grades if a.student_id == 100002)
@@ -616,7 +616,7 @@ def test_switching_students_preserves_corrected_grades(qapp, theme):
 
     corrected_card = tab.human_panel.criteria_layout.itemAt(1).widget()
 
-    assert corrected_card.layout().itemAt(1).widget().text() == "2 / 2"
+    assert corrected_card.layout().itemAt(2).widget().text() == "2 / 2"
 
     tab.human_panel.criterion_selected.emit(1)
 
@@ -1116,12 +1116,13 @@ def test_selected_student_displays_calculated_proxy_grades(qapp, theme, monkeypa
     first_criterion = tab.proxy_panel.criteria_layout.itemAt(0).widget()
     second_criterion = tab.proxy_panel.criteria_layout.itemAt(1).widget()
 
-    assert first_criterion.layout().itemAt(1).widget().text() == "3 / 4"
-    assert second_criterion.layout().itemAt(1).widget().text() == "2 / 2"
+    assert first_criterion.layout().itemAt(2).widget().text() == "3 / 4"
+    assert second_criterion.layout().itemAt(2).widget().text() == "2 / 2"
 
     tab.student_grade_matrix.table.selectRow(0)
 
-    assert tab.proxy_panel.total_label.text() == ("Total: — (proxy grades unavailable)")
+    assert tab.proxy_panel.total_label.text() == "Total: —"
+    assert tab.proxy_panel.total_label.toolTip() == "Proxy grades are unavailable for this student."
 
     tab.deleteLater()
 
