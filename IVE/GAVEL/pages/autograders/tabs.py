@@ -2,32 +2,41 @@ import logging
 import os
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 
 import numpy as np
-from PyQt6.QtCore import QTimer
 from dotenv import load_dotenv
+from PyQt6.QtCore import QTimer, QUrl
+from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import (
     QApplication,
     QComboBox,
+    QDoubleSpinBox,
+    QFormLayout,
     QHBoxLayout,
     QLabel,
-    QListWidget,
     QPlainTextEdit,
     QPushButton,
     QSizePolicy,
     QStackedWidget,
     QStyle,
+    QTableWidget,
+    QTableWidgetItem,
     QTabWidget,
     QVBoxLayout,
-    QWidget, QTableWidget, QTableWidgetItem, QFileDialog, QFormLayout, QDoubleSpinBox,
+    QWidget,
 )
 
+from GAVEL.app.dtos.proxy_grade_mapping import ProxyGradeMapping
+from GAVEL.app.usecases.proxy_grade.mappings.ser334_m2 import SER334_M2
+from GAVEL.app.usecases.proxy_grade.mappings.ser334_m3 import SER334_M3
+from GAVEL.app.usecases.proxy_grade.mappings.ser334_m9 import SER334_M9
 from GAVEL.app.workspace import CourseFolder
 from GAVEL.app_context import AppContext
 from GAVEL.core.background import run_in_background
 from GAVEL.core.base_tab import ScrollableTab
-from GAVEL.infra.autograders.autograder_evaluation_comparions import (
+from GAVEL.infra.autograders.autograder_evaluation_comparisons import (
     MatplotlibWidget,
     compare_evaluations,
     plot_bland_altman,
@@ -52,6 +61,7 @@ from GAVEL.ui_components.section_card import SectionCard
 @dataclass
 class AATSettings:
     agreement_threshold: float = 1.0
+
 
 def get_assignment_subfolders(folder: Path) -> list[str]:
     if not folder.exists():
@@ -80,13 +90,11 @@ class RunAutogradersTab(ScrollableTab):
         self.courses_path = self.root_path / "courses"
         self.autograders_path = self.root_path / "autograders"
 
-        # self.course_combo: QComboBox | None = None
         self.assignment_combo: QComboBox | None = None
 
         self.autograders_card: SectionCard | None = None
         self.autograder_rows: list[AutograderRow] = []
 
-        # self.add_section(self._build_course_select_dropdown(self.courses_path))
         self.add_section(self._build_course_label_card())
         self.add_section(self._build_assignments_dropdown())
         self.add_section(self._build_available_autograders_dropdown())
@@ -333,7 +341,6 @@ class RunAutogradersTab(ScrollableTab):
         self.run_btn.setEnabled(self._can_run())
 
     def _can_run(self) -> bool:
-        # course_selected = bool(self.course_combo.currentText())
         course_selected = self._active_course.course is not None
         assignment_selected = bool(self.assignment_combo.currentText())
 
@@ -379,8 +386,15 @@ class RunAutogradersTab(ScrollableTab):
 
 
 class AATComparisonPage(ScrollableTab):
+    PROXY_MAPPINGS = {
+        "m2": SER334_M2,
+        "m3": SER334_M3,
+        "m9": SER334_M9,
+    }
+
     def __init__(self, ctx: AppContext) -> None:
         super().__init__(ctx.theme)
+        self.mapping_label = QLabel()
         self._ctx = ctx
         self._theme = ctx.theme
         self._active_course = ctx.active_course
@@ -395,15 +409,11 @@ class AATComparisonPage(ScrollableTab):
         self.assignment_folder = (
             self._active_course.course.path / "anonymized" / "gradescope_submissions"
         )
-        # self.reference_list_widget = QListWidget()
-        # self.candidate_list_widget = QListWidget()
-        # self.reference_list_widget.itemSelectionChanged.connect(self._on_reference_changed)
         self.reference_combo = QComboBox()
-        self.reference_combo.currentTextChanged.connect(
-            self._on_reference_changed
-        )
+        self.reference_combo.currentTextChanged.connect(self._on_reference_changed)
         self.candidate_combo = QComboBox()
         self.visualization_tabs: QTabWidget | None = None
+        self.proxy_mapping: ProxyGradeMapping | None = None
 
         self.stacked_widget: QStackedWidget | None = None
 
@@ -431,39 +441,20 @@ class AATComparisonPage(ScrollableTab):
         self._reference_name = None
         self._candidate_name = None
 
-
         self.correlation_warning_threshold = 0.90
         self.max_outliers_to_display = 20
 
-
-
-        # self.add_section(self._build_assignments_dropdown())
-        # self._on_active_course_changed(self._active_course.course)
-        # self.add_section(self._build_evaluations_selection())
-        # self.compare_btn = QPushButton("Compare")
-        #
-        # self.compare_btn.clicked.connect(self._compare_selected_evaluations)
-        #
-        # self.add_section(self.compare_btn)
-        # self.add_section(self._build_visualizations_card())
         self.stacked_widget = QStackedWidget()
 
         self.selection_page = self._build_selection_page()
         self.results_page = self._build_results_page()
 
-        self.stacked_widget.addWidget(
-            self.selection_page
-        )
+        self.stacked_widget.addWidget(self.selection_page)
 
-        self.stacked_widget.addWidget(
-            self.results_page
-        )
+        self.stacked_widget.addWidget(self.results_page)
 
-        self.add_section(
-            self.stacked_widget
-        )
+        self.add_section(self.stacked_widget)
 
-        # self.visualization_tabs.setMinimumHeight(1000)
         self.visualization_tabs.setSizePolicy(
             QSizePolicy.Policy.Expanding,
             QSizePolicy.Policy.Expanding,
@@ -472,34 +463,22 @@ class AATComparisonPage(ScrollableTab):
             0,
             0,
         )
-        # self.visualization_tabs.setMinimumHeight(700)
         self.settings = AATSettings()
-        # self.add_stretch()
 
     def _build_selection_page(self) -> QWidget:
         page = QWidget()
 
         layout = QVBoxLayout(page)
 
-        layout.addWidget(
-            self._build_assignments_dropdown()
-        )
+        layout.addWidget(self._build_assignments_dropdown())
 
         self._on_active_course_changed(self._active_course.course)
 
+        layout.addWidget(self._build_evaluations_selection())
 
-        layout.addWidget(
-            self._build_evaluations_selection()
-        )
-
-        layout.addWidget(
-            self._build_settings_card()
-        )
-
+        layout.addWidget(self._build_settings_card())
 
         layout.addStretch()
-
-
 
         return page
 
@@ -508,45 +487,21 @@ class AATComparisonPage(ScrollableTab):
 
         layout = QVBoxLayout(page)
         button_layout = QHBoxLayout()
-        self.back_btn = QPushButton(
-            "← Return to Selection"
-        )
+        self.back_btn = QPushButton("← Return to Selection")
         button_layout.addWidget(self.back_btn)
 
-        self.back_btn.clicked.connect(
-            self._show_selection_page
-        )
-        # button_layout.addStretch()
+        self.back_btn.clicked.connect(self._show_selection_page)
 
-        self.export_btn = QPushButton(
-            "Export Visualizations"
-        )
+        self.export_btn = QPushButton("Export Visualizations")
 
-        self.export_btn.clicked.connect(
-            self._export_comparison_report
-        )
+        self.export_btn.clicked.connect(self._export_comparison_report)
         button_layout.addWidget(self.export_btn)
-        # button_layout.addStretch()
 
-        self.copy_summary_btn = QPushButton(
-            "Copy Summary"
-        )
+        self.copy_summary_btn = QPushButton("Copy Summary")
 
-        self.copy_summary_btn.clicked.connect(
-            self._copy_summary_to_clipboard
-        )
+        self.copy_summary_btn.clicked.connect(self._copy_summary_to_clipboard)
         button_layout.addWidget(self.copy_summary_btn)
         layout.addLayout(button_layout)
-
-        # layout.addWidget(
-        #     self.copy_summary_btn
-        # )
-        #
-        # layout.addWidget(self.export_btn)
-        #
-        # layout.addWidget(
-        #     self.back_btn
-        # )
 
         layout.addWidget(
             self._build_visualizations_card(),
@@ -558,16 +513,7 @@ class AATComparisonPage(ScrollableTab):
     def _build_summary_text(self) -> str:
         df = self._comparison_df
 
-        mean_difference = df["difference"].mean()
-        std_difference = df["difference"].std()
         threshold = self.settings.agreement_threshold
-
-        # within_one = (
-        #                      np.abs(df["difference"]) <= 1
-        #              ).mean() * 100
-        within_threshold = (
-                                   np.abs(df["difference"]) <= threshold
-                           ).mean() * 100
 
         ref_col = f"{self._reference_name}_total"
         cand_col = f"{self._candidate_name}_total"
@@ -577,24 +523,77 @@ class AATComparisonPage(ScrollableTab):
             df[cand_col],
         )[0, 1]
 
+        mean_difference = df["difference"].mean()
+        std_difference = df["difference"].std()
+
+        within_threshold = (np.abs(df["difference"]) <= threshold).mean() * 100
+
+        reference_mean = df[ref_col].mean()
+        candidate_mean = df[cand_col].mean()
+
+        reference_suffix = f"_{self._reference_name}"
+        candidate_suffix = f"_{self._candidate_name}"
+
+        criterion_rows = [
+            "| Criterion | "
+            f"{self._reference_name} Mean | "
+            f"{self._candidate_name} Mean | "
+            "Difference |",
+            "|-----------|-----------:|-----------:|-----------:|",
+        ]
+
+        for ref_column in sorted(df.columns):
+            if not ref_column.endswith(reference_suffix):
+                continue
+
+            if ref_column == ref_col:
+                continue
+
+            criterion_name = ref_column.removesuffix(reference_suffix)
+
+            candidate_column = criterion_name + candidate_suffix
+
+            if candidate_column not in df.columns:
+                continue
+
+            ref_mean = df[ref_column].mean()
+            cand_mean = df[candidate_column].mean()
+
+            criterion_rows.append(
+                f"| {criterion_name} | "
+                f"{ref_mean:.2f} | "
+                f"{cand_mean:.2f} | "
+                f"{(cand_mean - ref_mean):+.2f} |"
+            )
+
+        criterion_summary = (
+            "\n".join(criterion_rows)
+            if criterion_rows
+            else "- No criterion-level statistics available."
+        )
+
         return (
             "# Autograder Comparison Report\n\n"
-            f"**Reference:** {self._reference_name}\n"
-            f"**Candidate:** {self._candidate_name}\n\n"
+            f"Reference: {self._reference_name}\n"
+            f"Candidate: {self._candidate_name}\n\n"
+            "## Overall Means\n"
+            f"- {self._reference_name}: {reference_mean:.2f}\n"
+            f"- {self._candidate_name}: {candidate_mean:.2f}\n\n"
+            "## Per-Criterion Means\n\n"
+            f"{criterion_summary}\n\n"
+            "## Agreement Statistics\n"
             f"- Correlation: {correlation:.3f}\n"
             f"- Mean Difference: {mean_difference:.3f}\n"
             f"- Standard Deviation: {std_difference:.3f}\n"
-            f"- Within ±{threshold:g} Point(s): {within_threshold:.1f}%\n"
+            f"- Within ±{threshold:g} Point(s): "
+            f"{within_threshold:.1f}%\n"
         )
-
 
     def _copy_summary_to_clipboard(self) -> None:
         if self._comparison_df is None:
             return
 
-        QApplication.clipboard().setText(
-            self._build_summary_text()
-        )
+        QApplication.clipboard().setText(self._build_summary_text())
 
         toast = QLabel(
             "✓ Copied to clipboard!",
@@ -614,7 +613,7 @@ class AATComparisonPage(ScrollableTab):
         toast.move(
             self.width() - toast.width() - 20,
             20,
-            )
+        )
 
         toast.show()
 
@@ -622,6 +621,18 @@ class AATComparisonPage(ScrollableTab):
             2000,
             toast.deleteLater,
         )
+
+    def _open_submission_folder(self, folder: str) -> None:
+        # print("OPENING:", folder)
+
+        path = Path(folder)
+
+        if path.exists():
+            # print("EXISTS")
+
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+        # else:
+        #     print("MISSING")
 
     def _export_comparison_report(self) -> None:
         if self._comparison_df is None:
@@ -633,24 +644,17 @@ class AATComparisonPage(ScrollableTab):
         if active_course is None:
             return
 
-        reports_folder = (
-                active_course.path
-                / "anonymized"
-                / "reports"
-        )
+        reports_folder = active_course.path / "anonymized" / "reports"
 
         reports_folder.mkdir(
             parents=True,
             exist_ok=True,
         )
 
-        timestamp = datetime.now().strftime(
-            "%Y-%m-%d_%H-%M-%S"
-        )
+        timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
 
         report_folder = (
-                reports_folder
-                / f"{self._reference_name}_vs_{self._candidate_name}_{timestamp}"
+            reports_folder / f"{self._reference_name}_vs_{self._candidate_name}_{timestamp}"
         )
 
         report_folder.mkdir(
@@ -661,59 +665,51 @@ class AATComparisonPage(ScrollableTab):
             report_folder / "distribution.png",
             dpi=300,
             bbox_inches="tight",
-            )
+        )
 
         self.scatter_chart.figure.savefig(
             report_folder / "scatter.png",
             dpi=300,
             bbox_inches="tight",
-            )
+        )
 
         self.histogram_chart.figure.savefig(
             report_folder / "differences.png",
             dpi=300,
             bbox_inches="tight",
-            )
+        )
 
         self.bland_altman_chart.figure.savefig(
             report_folder / "bland_altman.png",
             dpi=300,
             bbox_inches="tight",
-            )
+        )
 
         self.heatmap_chart.figure.savefig(
             report_folder / "criteria_heatmap.png",
             dpi=300,
             bbox_inches="tight",
-            )
+        )
 
         df = self._comparison_df
-
 
         summary_text = self._build_summary_text()
 
         with open(
-                report_folder / "summary.txt",
-                "w",
-                encoding="utf-8",
+            report_folder / "summary.txt",
+            "w",
+            encoding="utf-8",
         ) as file:
             file.write(summary_text)
 
-        # outliers = df[
-        #     np.abs(df["difference"]) > 1
-        #     ].copy()
-        outliers = df[
-            np.abs(df["difference"]) > threshold
-            ]
+        outliers = df[np.abs(df["difference"]) > threshold]
 
         outliers.to_csv(
             report_folder / "outliers.csv",
             index=False,
-            )
-
-        self._show_toast(
-            f"✓ Export saved to {report_folder.name}!"
         )
+
+        self._show_toast(f"✓ Export saved to {report_folder.name}!")
 
     def _show_toast(self, message: str) -> None:
         toast = QLabel(
@@ -734,7 +730,7 @@ class AATComparisonPage(ScrollableTab):
         toast.move(
             self.width() - toast.width() - 20,
             20,
-            )
+        )
 
         toast.show()
 
@@ -744,17 +740,10 @@ class AATComparisonPage(ScrollableTab):
         )
 
     def _show_selection_page(self) -> None:
-        self.stacked_widget.setCurrentWidget(
-            self.selection_page
-        )
-
+        self.stacked_widget.setCurrentWidget(self.selection_page)
 
     def _show_results_page(self) -> None:
-        self.stacked_widget.setCurrentWidget(
-            self.results_page
-        )
-
-
+        self.stacked_widget.setCurrentWidget(self.results_page)
 
     def _build_assignments_dropdown(self) -> QWidget:
         card = SectionCard(self._theme, "Select Assignment:")
@@ -805,27 +794,16 @@ class AATComparisonPage(ScrollableTab):
 
         self.compare_btn = QPushButton("Compare")
 
-        self.compare_btn.clicked.connect(
-            self._compare_selected_evaluations
-        )
+        self.compare_btn.clicked.connect(self._compare_selected_evaluations)
 
         layout.addWidget(self.compare_btn)
+
+        layout.addWidget(self.mapping_label)
+        self.mapping_label.setText("")
 
         card.add_row(container)
 
         return card
-
-    # def _debug_sizes(self, index):
-    #     print("scroll", self._scroll.size())
-    #
-    #     if self.stacked_widget:
-    #         print("stacked", self.stacked_widget.size())
-    #
-    #     if self.results_page:
-    #         print("results", self.results_page.size())
-    #
-    #     if self.visualization_tabs:
-    #         print("tabs", self.visualization_tabs.size())
 
     def _build_visualizations_card(self) -> QWidget:
         card = SectionCard(
@@ -834,10 +812,6 @@ class AATComparisonPage(ScrollableTab):
         )
 
         self.visualization_tabs = QTabWidget()
-        # self.visualization_tabs.currentChanged.connect(
-        #     self._debug_sizes
-        # )
-
 
         self.distribution_chart = MatplotlibWidget()
         self.scatter_chart = MatplotlibWidget()
@@ -846,17 +820,16 @@ class AATComparisonPage(ScrollableTab):
         self.heatmap_chart = MatplotlibWidget()
 
         for chart in (
-                self.distribution_chart,
-                self.scatter_chart,
-                self.histogram_chart,
-                self.bland_altman_chart,
-                self.heatmap_chart,
+            self.distribution_chart,
+            self.scatter_chart,
+            self.histogram_chart,
+            self.bland_altman_chart,
+            self.heatmap_chart,
         ):
             chart.setSizePolicy(
                 QSizePolicy.Policy.Expanding,
                 QSizePolicy.Policy.Expanding,
             )
-
 
         self.summary_tab = self._build_summary_tab()
         self.outliers_tab = self._build_outliers_tab()
@@ -901,11 +874,11 @@ class AATComparisonPage(ScrollableTab):
         return card
 
     def _populate_summary_statistics(
-            self,
-            df,
-            reference_name: str,
-            candidate_name: str,
-            threshold: float = 1.0,
+        self,
+        df,
+        reference_name: str,
+        candidate_name: str,
+        threshold: float = 1.0,
     ) -> None:
 
         ref_col = f"{reference_name}_total"
@@ -920,75 +893,49 @@ class AATComparisonPage(ScrollableTab):
 
         std_difference = df["difference"].std()
 
-        within_threshold = (
-                                   np.abs(df["difference"]) <= threshold
-                           ).mean() * 100
+        within_threshold = (np.abs(df["difference"]) <= threshold).mean() * 100
 
-        largest = df.loc[
-            df["abs_difference"].idxmax()
-        ]
+        largest = df.loc[df["abs_difference"].idxmax()]
 
-        self.correlation_label.setText(
-            f"Correlation: {correlation:.3f}"
-        )
+        self.correlation_label.setText(f"Correlation: {correlation:.3f}")
 
-        self.mean_difference_label.setText(
-            f"Mean Difference: {mean_difference:.3f}"
-        )
+        self.mean_difference_label.setText(f"Mean Difference: {mean_difference:.3f}")
 
-        self.std_difference_label.setText(
-            f"Standard Deviation: {std_difference:.3f}"
-        )
+        self.std_difference_label.setText(f"Standard Deviation: {std_difference:.3f}")
 
-        self.within_one_label.setText(
-            f"Within ±{threshold:g} Point(s): {within_threshold:.1f}%"
-        )
+        self.within_one_label.setText(f"Within ±{threshold:g} Point(s): {within_threshold:.1f}%")
 
         self.largest_difference_label.setText(
-            f"Largest Difference: {largest['submission']} "
-            f"({largest['abs_difference']:.2f})"
+            f"Largest Difference: {largest['submission']} ({largest['abs_difference']:.2f})"
         )
 
     def _populate_outliers_table(
-            self,
-            df,
-            reference_name: str,
-            candidate_name: str,
-            threshold: float = 1.0,
+        self,
+        df,
+        reference_name: str,
+        candidate_name: str,
+        threshold: float = 1.0,
     ) -> None:
 
         ref_col = f"{reference_name}_total"
         cand_col = f"{candidate_name}_total"
 
-        outliers = df[
-            np.abs(df["difference"]) > threshold
-            ].copy()
+        outliers = df[np.abs(df["difference"]) > threshold].copy()
 
-        delta_columns = [
-            col
-            for col in df.columns
-            if col.endswith("_delta")
-        ]
-
+        delta_columns = [col for col in df.columns if col.endswith("_delta")]
 
         self.outliers_table.clearContents()
 
-        self.outliers_table.setRowCount(
-            len(outliers)
-        )
+        self.outliers_table.setRowCount(len(outliers))
 
-        for row_idx, (_, row) in enumerate(
-                outliers.iterrows()
-        ):
+        for row_idx, (_, row) in enumerate(outliers.iterrows()):
             criterion_deltas = []
 
             for column in delta_columns:
                 value = row[column]
 
                 if value != 0:
-                    criterion_name = (
-                        column.removesuffix("_delta")
-                    )
+                    criterion_name = column.removesuffix("_delta")
 
                     criterion_deltas.append(
                         (
@@ -1005,10 +952,7 @@ class AATComparisonPage(ScrollableTab):
 
             top_five = criterion_deltas[:5]
 
-            criterion_text = "\n".join(
-                f"{name}: {delta:+.1f}"
-                for name, _, delta in top_five
-            )
+            criterion_text = "\n".join(f"{name}: {delta:+.1f}" for name, _, delta in top_five)
 
             self.outliers_table.setItem(
                 row_idx,
@@ -1019,48 +963,49 @@ class AATComparisonPage(ScrollableTab):
             self.outliers_table.setItem(
                 row_idx,
                 1,
-                QTableWidgetItem(
-                    f"{row[ref_col]:.1f}"
-                ),
+                QTableWidgetItem(f"{row[ref_col]:.1f}"),
             )
 
             self.outliers_table.setItem(
                 row_idx,
                 2,
-                QTableWidgetItem(
-                    f"{row[cand_col]:.1f}"
-                ),
+                QTableWidgetItem(f"{row[cand_col]:.1f}"),
             )
 
             self.outliers_table.setItem(
                 row_idx,
                 3,
-                QTableWidgetItem(
-                    f"{row['difference']:+.1f}"
-                ),
+                QTableWidgetItem(f"{row['difference']:+.1f}"),
             )
 
             self.outliers_table.setItem(
                 row_idx,
                 4,
-                QTableWidgetItem(
-                    criterion_text
-                ),
+                QTableWidgetItem(criterion_text),
+            )
+
+            submission_name = row["submission"]
+
+            submission_folder = self.submissions_folder / f"submission_{submission_name}"
+
+            button = QPushButton("📁")
+
+            button.clicked.connect(
+                partial(
+                    self._open_submission_folder,
+                    str(submission_folder),
+                )
+            )
+
+            self.outliers_table.setCellWidget(
+                row_idx,
+                5,
+                button,
             )
 
         self.outliers_table.resizeColumnsToContents()
 
-
     def _compare_selected_evaluations(self) -> None:
-        # reference_item = self.reference_list_widget.currentItem()
-        #
-        # candidate_item = self.candidate_list_widget.currentItem()
-        #
-        # if not reference_item or not candidate_item:
-        #     return
-        #
-        # reference_name = reference_item.text()
-        # candidate_name = candidate_item.text()
 
         reference_name = self.reference_combo.currentText()
         candidate_name = self.candidate_combo.currentText()
@@ -1071,16 +1016,16 @@ class AATComparisonPage(ScrollableTab):
         if reference_name == candidate_name:
             return
 
+        self.reference_evaluation_folder = self.evaluations_folder / reference_name
+        self.candidate_evaluation_folder = self.evaluations_folder / candidate_name
+
         df = compare_evaluations(
-            reference_folder=Path(
-                r"C:\Users\dcgul\Downloads\GAVEL\courses\trn226_26sc_12345\anonymized\evaluations\m3\ser222_01_03_hw02b_autograder_2"
-            ),
-            candidate_folder=Path(
-                r"C:\Users\dcgul\Downloads\GAVEL\courses\trn226_26sc_12345\anonymized\evaluations\m3\ser222_01_03_hw02b_autograder"
-            ),
+            reference_folder=self.reference_evaluation_folder,
+            candidate_folder=self.candidate_evaluation_folder,
             reference_name=reference_name,
             candidate_name=candidate_name,
-            simulate_changes=True,
+            mapping=self.proxy_mapping,
+            # simulate_changes=True,
         )
 
         self._comparison_df = df
@@ -1107,11 +1052,11 @@ class AATComparisonPage(ScrollableTab):
         self.largest_difference_label = QLabel()
 
         for label in (
-                self.correlation_label,
-                self.mean_difference_label,
-                self.std_difference_label,
-                self.within_one_label,
-                self.largest_difference_label,
+            self.correlation_label,
+            self.mean_difference_label,
+            self.std_difference_label,
+            self.within_one_label,
+            self.largest_difference_label,
         ):
             label.setStyleSheet(
                 """
@@ -1133,7 +1078,7 @@ class AATComparisonPage(ScrollableTab):
 
         self.outliers_table = QTableWidget()
 
-        self.outliers_table.setColumnCount(5)
+        self.outliers_table.setColumnCount(6)
 
         self.outliers_table.setHorizontalHeaderLabels(
             [
@@ -1142,6 +1087,7 @@ class AATComparisonPage(ScrollableTab):
                 "Candidate",
                 "Difference",
                 "Top Differences",
+                "Folder",
             ]
         )
 
@@ -1150,7 +1096,6 @@ class AATComparisonPage(ScrollableTab):
         layout.addWidget(self.outliers_table)
 
         return widget
-
 
     def _populate_visualizations(
         self,
@@ -1228,41 +1173,20 @@ class AATComparisonPage(ScrollableTab):
             threshold,
         )
 
+        self.scatter_chart.store_home_view()
+        self.distribution_chart.store_home_view()
+        self.histogram_chart.store_home_view()
+        self.bland_altman_chart.store_home_view()
+        self.heatmap_chart.store_home_view()
 
-
-    # def _populate_evaluation_lists(self, evaluations_folder: Path) -> None:
-    #     evaluation_sets = get_assignment_subfolders(evaluations_folder)
-    #
-    #
-    #     # self.reference_list_widget.clear()
-    #     # self.candidate_list_widget.clear()
-    #     #
-    #     # for evaluation_set in evaluation_sets:
-    #     #     self.reference_list_widget.addItem(evaluation_set)
-    #     #     self.candidate_list_widget.addItem(evaluation_set)
-    #     self.reference_combo.clear()
-    #     self.candidate_combo.clear()
-    #
-    #     self.reference_combo.addItems(evaluation_sets)
-    #     self.candidate_combo.addItems(evaluation_sets)
-    #
-    #     if len(evaluation_sets) >= 2:
-    #         self.reference_combo.setCurrentIndex(0)
-    #         self.candidate_combo.setCurrentIndex(1)
-    #
-    #     self._evaluation_sets = evaluation_sets
     def _populate_evaluation_lists(
-            self,
-            evaluations_folder: Path,
+        self,
+        evaluations_folder: Path,
     ) -> None:
-        self._evaluation_sets = get_assignment_subfolders(
-            evaluations_folder
-        )
+        self._evaluation_sets = get_assignment_subfolders(evaluations_folder)
 
         self.reference_combo.clear()
-        self.reference_combo.addItems(
-            self._evaluation_sets
-        )
+        self.reference_combo.addItems(self._evaluation_sets)
 
         if self._evaluation_sets:
             self.reference_combo.setCurrentIndex(0)
@@ -1270,16 +1194,12 @@ class AATComparisonPage(ScrollableTab):
         self._on_reference_changed()
 
     def _on_reference_changed(self) -> None:
-        selected_reference = (
-            self.reference_combo.currentText()
-        )
+        selected_reference = self.reference_combo.currentText()
 
         self.candidate_combo.clear()
 
         candidates = [
-            evaluation
-            for evaluation in self._evaluation_sets
-            if evaluation != selected_reference
+            evaluation for evaluation in self._evaluation_sets if evaluation != selected_reference
         ]
 
         self.candidate_combo.addItems(candidates)
@@ -1293,10 +1213,21 @@ class AATComparisonPage(ScrollableTab):
         if active_course is None or not assignment:
             return
 
+        self.proxy_mapping = self.PROXY_MAPPINGS.get(
+            assignment.lower(),
+            None,
+        )
+
         self.evaluations_folder = self.saved_evaluations_folder / assignment
 
+        self.submissions_folder = (
+            active_course.path / "anonymized" / "gradescope_submissions" / assignment
+        )
 
         self._populate_evaluation_lists(self.evaluations_folder)
+        self.mapping_label.setText(
+            f"Proxy Mapping: {self.proxy_mapping.name if self.proxy_mapping else 'None'}"
+        )
 
     def _on_active_course_changed(
         self,
@@ -1304,7 +1235,6 @@ class AATComparisonPage(ScrollableTab):
     ) -> None:
         if course is None:
             self.assignment_combo.clear()
-            # self._clear_autograders()
             return
 
         self.assignment_folder = course.path / "anonymized" / "gradescope_submissions"
@@ -1319,24 +1249,8 @@ class AATComparisonPage(ScrollableTab):
         self.assignment_combo.addItems(assignments)
         self.assignment_combo.setCurrentIndex(-1)
 
-        # self.reference_list_widget.clear()
-        # self.candidate_list_widget.clear()
         self.reference_combo.clear()
         self.candidate_combo.clear()
-    # def _on_reference_changed(self):
-    #     selected = self.reference_list_widget.currentItem()
-    #
-    #     self.candidate_list_widget.clear()
-    #
-    #     if not selected:
-    #         self.candidate_list_widget.addItems(self._evaluation_sets)
-    #         return
-    #
-    #     selected_name = selected.text()
-    #
-    #     for evaluation in self._evaluation_sets:
-    #         if evaluation != selected_name:
-    #             self.candidate_list_widget.addItem(evaluation)
 
     def _build_settings_card(self) -> QWidget:
         card = SectionCard(
@@ -1351,9 +1265,7 @@ class AATComparisonPage(ScrollableTab):
         self.outlier_threshold_spin.setRange(0.0, 20.0)
         self.outlier_threshold_spin.setSingleStep(0.5)
         self.outlier_threshold_spin.setValue(1.0)
-        self.outlier_threshold_spin.valueChanged.connect(
-            self._on_threshold_changed
-        )
+        self.outlier_threshold_spin.valueChanged.connect(self._on_threshold_changed)
 
         layout.addRow(
             "Difference Threshold:",

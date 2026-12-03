@@ -1,13 +1,19 @@
 import json
 import random
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import seaborn as sns
-from PyQt6.QtWidgets import QSizePolicy
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
+from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import QSizePolicy
+
+from GAVEL.app.dtos.gradescope import GradescopeSubmission, GradescopeSubmitter, GradescopeTestScore
+from GAVEL.app.dtos.proxy_grade_mapping import ProxyGradeMapping
+from GAVEL.app.usecases.proxy_grade.compute_proxy_grade import compute_proxy_grade
 
 
 def load_submission_results(folder: Path) -> dict[str, dict]:
@@ -42,12 +48,23 @@ def compare_evaluations(
     reference_name: str = "reference",
     candidate_name: str = "candidate",
     simulate_changes: bool = False,
+    mapping: ProxyGradeMapping | None = None,
 ) -> pd.DataFrame:
 
-    reference_scores = load_submission_results(reference_folder)
+    if mapping:
+        reference_scores = load_proxy_submission_results(
+            reference_folder,
+            mapping,
+        )
 
-    candidate_scores = load_submission_results(candidate_folder)
+        candidate_scores = load_proxy_submission_results(
+            candidate_folder,
+            mapping,
+        )
+    else:
+        reference_scores = load_submission_results(reference_folder)
 
+        candidate_scores = load_submission_results(candidate_folder)
     if simulate_changes:
         reference_scores = perturb_scores(
             reference_scores,
@@ -121,6 +138,54 @@ def compare_evaluations(
     return pd.DataFrame(rows)
 
 
+def load_proxy_submission_results(
+    folder: Path,
+    mapping: ProxyGradeMapping,
+) -> dict[str, dict[str, float]]:
+    results = {}
+
+    for file in folder.glob("*.json"):
+        submission_id = file.stem.removeprefix("submission_")
+
+        with open(file, encoding="utf-8") as f:
+            evaluation = json.load(f)
+        gs = GradescopeSubmitter("1", "2", "3")
+
+        submission = GradescopeSubmission(
+            tests=[
+                GradescopeTestScore(
+                    name=test["name"],
+                    score=test["score"],
+                    max_score=test["max_score"],
+                    output=test.get("output"),
+                    number=test.get("number"),
+                )
+                for test in evaluation["tests"]
+            ],
+            submission_key="1",
+            submitter=gs,
+            created_at=datetime.now(),
+        )
+
+        proxy_result = compute_proxy_grade(
+            submission,
+            mapping,
+        )
+
+        criterion_scores = {}
+
+        for criterion, score in zip(
+            mapping.criteria,
+            proxy_result.criterion_scores,
+            strict=True,
+        ):
+            criterion_scores[criterion.name] = score
+
+        criterion_scores["total"] = proxy_result.total_score
+
+        results[submission_id] = criterion_scores
+
+    return results
 
 
 class MatplotlibWidget(FigureCanvas):
@@ -134,13 +199,110 @@ class MatplotlibWidget(FigureCanvas):
             QSizePolicy.Policy.Expanding,
         )
 
+        self._dragging = False
+        self._last_pos = None
+        self._original_xlim = None
+        self._original_ylim = None
         self.updateGeometry()
 
     def get_axis(self):
         self.figure.clear()
 
-
         return self.figure.add_subplot(111)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._dragging = True
+            self._last_pos = event.pos()
+
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        self._dragging = False
+        self._last_pos = None
+
+        super().mouseReleaseEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if not self._dragging or self._last_pos is None or not self.figure.axes:
+            return super().mouseMoveEvent(event)
+
+        dx = event.pos().x() - self._last_pos.x()
+        dy = event.pos().y() - self._last_pos.y()
+
+        ax = self.figure.axes[0]
+
+        xmin, xmax = ax.get_xlim()
+        ymin, ymax = ax.get_ylim()
+
+        x_span = xmax - xmin
+        y_span = ymax - ymin
+
+        pan_x = -(dx / self.width()) * x_span
+        pan_y = (dy / self.height()) * y_span
+
+        ax.set_xlim(
+            xmin + pan_x,
+            xmax + pan_x,
+        )
+
+        ax.set_ylim(
+            ymin + pan_y,
+            ymax + pan_y,
+        )
+
+        self._last_pos = event.pos()
+
+        self.draw_idle()
+
+    def wheelEvent(self, event):
+        if not self.figure.axes:
+            return
+
+        ax = self.figure.axes[0]
+
+        zoom = 0.9 if event.angleDelta().y() > 0 else 1.1
+
+        xmin, xmax = ax.get_xlim()
+        ymin, ymax = ax.get_ylim()
+
+        xcenter = (xmin + xmax) / 2
+        ycenter = (ymin + ymax) / 2
+
+        width = (xmax - xmin) * zoom
+        height = (ymax - ymin) * zoom
+
+        ax.set_xlim(
+            xcenter - width / 2,
+            xcenter + width / 2,
+        )
+
+        ax.set_ylim(
+            ycenter - height / 2,
+            ycenter + height / 2,
+        )
+
+        self.draw()
+
+    def store_home_view(self) -> None:
+        if not self.figure.axes:
+            return
+
+        ax = self.figure.axes[0]
+
+        self._original_xlim = ax.get_xlim()
+        self._original_ylim = ax.get_ylim()
+
+    def mouseDoubleClickEvent(self, event):
+        if self._original_xlim is None or self._original_ylim is None or not self.figure.axes:
+            return
+
+        ax = self.figure.axes[0]
+
+        ax.set_xlim(self._original_xlim)
+        ax.set_ylim(self._original_ylim)
+
+        self.draw_idle()
 
 
 def plot_score_distribution(
@@ -179,7 +341,7 @@ def plot_scatter_comparison(
     ref_col = f"{reference_name}_total"
     cand_col = f"{candidate_name}_total"
 
-    scatter = ax.scatter(
+    ax.scatter(
         df[ref_col],
         df[cand_col],
         c=df["difference"],
@@ -243,12 +405,6 @@ def plot_scatter_comparison(
         )
         annotation.set_picker(5)
 
-    # ax.figure.colorbar(
-    #     scatter,
-    #     ax=ax,
-    #     label="Score Difference",
-    # )
-
     ax.set_xlabel(f"{reference_name} Score")
     ax.set_ylabel(f"{candidate_name} Score")
     ax.set_title("Autograder Comparison")
@@ -270,7 +426,8 @@ def plot_difference_histogram(
 
     for patch, left_edge in zip(
         patches,
-        bins[:-1], strict=False,
+        bins[:-1],
+        strict=False,
     ):
         patch.set_facecolor("crimson" if left_edge < 0 else "steelblue")
 
@@ -311,14 +468,14 @@ def plot_difference_histogram(
         linestyle="--",
     )
 
-    within_threshold = (
-                               np.abs(df["difference"]) <= agreement_threshold
-                       ).mean() * 100
+    within_threshold = (np.abs(df["difference"]) <= agreement_threshold).mean() * 100
 
     ax.set_xlabel("Score Difference")
     ax.set_ylabel("Count")
 
-    ax.set_title(f"Distribution of Grading Differences\n{within_threshold:.1f}% within ±{agreement_threshold} point(s)")
+    ax.set_title(
+        f"Distribution of Grading Differences\n{within_threshold:.1f}% within ±{agreement_threshold} point(s)"
+    )
 
     ax.legend()
     ax.figure.tight_layout()
@@ -491,21 +648,11 @@ def plot_criterion_heatmap(
     ax,
     df: pd.DataFrame,
 ) -> None:
-    delta_columns = [
-        col
-        for col in df.columns
-        if col.endswith("_delta")
-    ]
-
+    delta_columns = [col for col in df.columns if col.endswith("_delta")]
 
     heatmap_df = df.set_index("submission")[delta_columns]
 
-    heatmap_df.columns = [
-        col.removesuffix("_delta")
-        for col in heatmap_df.columns
-    ]
-
-
+    heatmap_df.columns = [col.removesuffix("_delta") for col in heatmap_df.columns]
 
     sns.heatmap(
         heatmap_df,
@@ -519,9 +666,7 @@ def plot_criterion_heatmap(
         linewidth=0.5,
     )
 
-    ax.set_xticks(
-        np.arange(len(heatmap_df.columns)) + 0.5
-    )
+    ax.set_xticks(np.arange(len(heatmap_df.columns)) + 0.5)
 
     ax.set_xticklabels(
         heatmap_df.columns,
@@ -579,49 +724,3 @@ def perturb_scores(
         modified[submission_id] = row
 
     return modified
-
-
-def main():
-
-    reference_name = "Reference"
-    candidate_name = "Candidate"
-
-    df = compare_evaluations(
-        reference_folder=Path(
-            r"C:\Users\dcgul\Downloads\GAVEL\courses\trn226_26sc_12345\anonymized\evaluations\m3\ser222_01_03_hw02b_autograder_2"
-        ),
-        candidate_folder=Path(
-            r"C:\Users\dcgul\Downloads\GAVEL\courses\trn226_26sc_12345\anonymized\evaluations\m3\ser222_01_03_hw02b_autograder"
-        ),
-        reference_name=reference_name,
-        candidate_name=candidate_name,
-        simulate_changes=True,
-    )
-
-    # print(df.head())
-
-    plot_score_distribution(
-        df,
-        reference_name,
-        candidate_name,
-    )
-
-    plot_scatter_comparison(
-        df,
-        reference_name,
-        candidate_name,
-    )
-
-    plot_difference_histogram(df)
-
-    plot_bland_altman(
-        df,
-        reference_name,
-        candidate_name,
-    )
-
-    plot_criterion_heatmap(df)
-
-
-if __name__ == "__main__":
-    main()
