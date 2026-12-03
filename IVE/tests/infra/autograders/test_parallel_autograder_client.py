@@ -4,8 +4,14 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from GAVEL.infra.autograders.parallel_autograder_client import _detect_language, Language, _remove_worker, \
-    grade_one_submission, AutograderRunFailed, autograde_submissions_folder
+from GAVEL.infra.autograders.parallel_autograder_client import (
+    AutograderRunFailed,
+    Language,
+    _detect_language,
+    _remove_worker,
+    autograde_submissions_folder,
+    grade_one_submission,
+)
 
 
 def test_detect_java(tmp_path):
@@ -25,6 +31,7 @@ def test_detect_none(tmp_path):
 
     assert _detect_language(tmp_path) is None
 
+
 def test_remove_worker(tmp_path):
     worker = tmp_path / "worker"
     worker.mkdir()
@@ -35,6 +42,7 @@ def test_remove_worker(tmp_path):
     _remove_worker(worker)
 
     assert not worker.exists()
+
 
 @patch("GAVEL.infra.autograders.parallel_autograder_client.subprocess.run")
 def test_java_success(mock_run, tmp_path):
@@ -51,9 +59,7 @@ def test_java_success(mock_run, tmp_path):
 
     autograder_dir.mkdir(exist_ok=True)
 
-    (input_dir / "Student.java").write_text(
-        "public class Student {}"
-    )
+    (input_dir / "Student.java").write_text("public class Student {}")
 
     config = {
         "project_location": "/autograder/source/src/",
@@ -81,10 +87,11 @@ def test_java_success(mock_run, tmp_path):
 
     assert output_file.exists()
 
-    with open(output_file) as f:
+    with open(output_file, encoding="utf-8") as f:
         data = json.load(f)
 
     assert data["score"] == 100
+
 
 @patch("GAVEL.infra.autograders.parallel_autograder_client.subprocess.run")
 def test_java_maven_failure(mock_run, tmp_path):
@@ -122,6 +129,7 @@ def test_java_maven_failure(mock_run, tmp_path):
 
     assert exc.value.returncode == 1
 
+
 @patch("GAVEL.infra.autograders.parallel_autograder_client.subprocess.run")
 def test_java_invalid_json(mock_run, tmp_path):
 
@@ -156,6 +164,7 @@ def test_java_invalid_json(mock_run, tmp_path):
             str(output_dir),
         )
 
+
 def test_java_output_exists(tmp_path):
 
     input_dir = tmp_path / "input"
@@ -186,6 +195,7 @@ def test_java_output_exists(tmp_path):
 
     assert result == "Student.java: already exists"
 
+
 @patch("GAVEL.infra.autograders.parallel_autograder_client.subprocess.run")
 def test_c_success(mock_run, tmp_path):
 
@@ -200,9 +210,7 @@ def test_c_success(mock_run, tmp_path):
     submission = input_dir / "student1"
     submission.mkdir()
 
-    (submission / "main.c").write_text(
-        "int main(){}"
-    )
+    (submission / "main.c").write_text("int main(){}")
 
     config = {
         "project_location": "submission",
@@ -211,27 +219,15 @@ def test_c_success(mock_run, tmp_path):
 
     def create_results(*args, **kwargs):
 
-        mount_arg = next(
-            x
-            for x in args[0]
-            if str(x).startswith("type=bind")
-        )
+        mount_arg = next(x for x in args[0] if str(x).startswith("type=bind"))
 
-        worker_root = mount_arg.split("source=")[1].split(
-            ",target="
-        )[0]
+        worker_root = mount_arg.split("source=")[1].split(",target=")[0]
 
-        results = (
-            Path(worker_root)
-            / "results"
-            / "results.json"
-        )
+        results = Path(worker_root) / "results" / "results.json"
 
         results.parent.mkdir(exist_ok=True)
 
-        results.write_text(
-            json.dumps({"score": 95})
-        )
+        results.write_text(json.dumps({"score": 95}))
 
         return Mock(
             returncode=0,
@@ -251,6 +247,7 @@ def test_c_success(mock_run, tmp_path):
     )
 
     assert "done" in result
+
 
 @patch("GAVEL.infra.autograders.parallel_autograder_client.subprocess.run")
 def test_c_docker_failure(mock_run, tmp_path):
@@ -279,9 +276,7 @@ def test_c_docker_failure(mock_run, tmp_path):
         stderr="docker error",
     )
 
-    with pytest.raises(
-        AutograderRunFailed
-    ) as exc:
+    with pytest.raises(AutograderRunFailed) as exc:
         grade_one_submission(
             "s1",
             config,
@@ -292,6 +287,7 @@ def test_c_docker_failure(mock_run, tmp_path):
         )
 
     assert exc.value.returncode == 125
+
 
 @patch("GAVEL.infra.autograders.parallel_autograder_client.subprocess.run")
 def test_c_no_results_file(mock_run, tmp_path):
@@ -320,10 +316,7 @@ def test_c_no_results_file(mock_run, tmp_path):
         stderr="",
     )
 
-    with pytest.raises(
-        AutograderRunFailed,
-        match="produced no results"
-    ):
+    with pytest.raises(AutograderRunFailed, match="produced no results"):
         grade_one_submission(
             "s1",
             config,
@@ -332,6 +325,7 @@ def test_c_no_results_file(mock_run, tmp_path):
             str(input_dir),
             str(output_dir),
         )
+
 
 @patch("GAVEL.infra.autograders.parallel_autograder_client.grade_one_submission")
 @patch("GAVEL.infra.autograders.parallel_autograder_client.ProcessPoolExecutor")
@@ -351,13 +345,12 @@ def test_required_files_backward_compatibility(
 
     (input_dir / "student1").mkdir()
 
-    config = {
-        "required_files": ["main.c"]
-    }
+    config = {"required_files": ["main.c"]}
 
     with open(
         autograder_dir / "config.json",
         "w",
+        encoding="utf-8",
     ) as f:
         json.dump(config, f)
 
@@ -382,4 +375,3 @@ def test_required_files_backward_compatibility(
         )
 
     assert isinstance(runtime, float)
-
