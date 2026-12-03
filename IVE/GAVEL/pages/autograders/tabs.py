@@ -11,6 +11,7 @@ from PyQt6.QtCore import QTimer, QUrl
 from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QComboBox,
     QDoubleSpinBox,
     QFormLayout,
@@ -25,7 +26,7 @@ from PyQt6.QtWidgets import (
     QTableWidgetItem,
     QTabWidget,
     QVBoxLayout,
-    QWidget, QCheckBox,
+    QWidget,
 )
 
 from GAVEL.app.dtos.proxy_grade_mapping import ProxyGradeMapping
@@ -1274,17 +1275,11 @@ class AATComparisonPage(ScrollableTab):
             self.outlier_threshold_spin,
         )
 
-        self.show_scores_checkbox = QCheckBox(
-            "Show Individual Scores"
-        )
+        self.show_scores_checkbox = QCheckBox("Show Individual Scores")
 
-        self.show_scores_checkbox.setChecked(
-            self.settings.show_individual_scores
-        )
+        self.show_scores_checkbox.setChecked(self.settings.show_individual_scores)
 
-        self.show_scores_checkbox.toggled.connect(
-            self._on_show_scores_changed
-        )
+        self.show_scores_checkbox.toggled.connect(self._on_show_scores_changed)
 
         layout.addRow(
             "Distribution Plot:",
