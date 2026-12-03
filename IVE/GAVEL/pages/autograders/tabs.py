@@ -25,7 +25,7 @@ from PyQt6.QtWidgets import (
     QTableWidgetItem,
     QTabWidget,
     QVBoxLayout,
-    QWidget,
+    QWidget, QCheckBox,
 )
 
 from GAVEL.app.dtos.proxy_grade_mapping import ProxyGradeMapping
@@ -61,6 +61,7 @@ from GAVEL.ui_components.section_card import SectionCard
 @dataclass
 class AATSettings:
     agreement_threshold: float = 1.0
+    show_individual_scores: bool = False
 
 
 def get_assignment_subfolders(folder: Path) -> list[str]:
@@ -445,6 +446,7 @@ class AATComparisonPage(ScrollableTab):
         self.max_outliers_to_display = 20
 
         self.stacked_widget = QStackedWidget()
+        self.settings = AATSettings()
 
         self.selection_page = self._build_selection_page()
         self.results_page = self._build_results_page()
@@ -463,7 +465,6 @@ class AATComparisonPage(ScrollableTab):
             0,
             0,
         )
-        self.settings = AATSettings()
 
     def _build_selection_page(self) -> QWidget:
         page = QWidget()
@@ -1113,6 +1114,7 @@ class AATComparisonPage(ScrollableTab):
             df,
             reference_name,
             candidate_name,
+            self.settings.show_individual_scores,
         )
 
         self.distribution_chart.draw()
@@ -1272,9 +1274,29 @@ class AATComparisonPage(ScrollableTab):
             self.outlier_threshold_spin,
         )
 
+        self.show_scores_checkbox = QCheckBox(
+            "Show Individual Scores"
+        )
+
+        self.show_scores_checkbox.setChecked(
+            self.settings.show_individual_scores
+        )
+
+        self.show_scores_checkbox.toggled.connect(
+            self._on_show_scores_changed
+        )
+
+        layout.addRow(
+            "Distribution Plot:",
+            self.show_scores_checkbox,
+        )
+
         card.add_row(settings_widget)
 
         return card
 
     def _on_threshold_changed(self, value: float) -> None:
         self.settings.agreement_threshold = value
+
+    def _on_show_scores_changed(self, checked: bool) -> None:
+        self.settings.show_individual_scores = checked

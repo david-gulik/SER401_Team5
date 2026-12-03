@@ -310,6 +310,7 @@ def plot_score_distribution(
     df: pd.DataFrame,
     reference_name: str,
     candidate_name: str,
+    show_individual_scores: bool,
 ) -> None:
     ref_col = f"{reference_name}_total"
     cand_col = f"{candidate_name}_total"
@@ -318,15 +319,15 @@ def plot_score_distribution(
         data=df[[ref_col, cand_col]],
         ax=ax,
     )
-
-    sns.stripplot(
-        data=df[[ref_col, cand_col]],
-        ax=ax,
-        color="black",
-        alpha=0.3,
-        jitter=True,
-        size=3,
-    )
+    if show_individual_scores:
+        sns.stripplot(
+            data=df[[ref_col, cand_col]],
+            ax=ax,
+            color="black",
+            alpha=0.3,
+            jitter=True,
+            size=3,
+        )
 
     ax.set_title("Autograder Score Distribution")
 
