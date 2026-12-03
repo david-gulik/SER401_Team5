@@ -1,9 +1,11 @@
+import functools
 import json
 import logging
 import os
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 import zipfile
@@ -12,6 +14,8 @@ from enum import Enum
 from pathlib import Path
 
 # TODO: figure out why C is failing stability checks while running fine in manual runner page
+
+C_RUNTIME_IMAGE = "gavel-c-runtime"
 
 
 class Language(Enum):
@@ -53,7 +57,9 @@ def grade_one_submission(
     # clone workspace
     worker_root = tempfile.mkdtemp(prefix=f"autograder_worker_{filename.split('.')[0]}_")
 
-    if lang == Language.JAVA:
+    use_docker = lang != Language.JAVA and _docker_available()
+
+    if not use_docker:
         shutil.copytree(
             autograder_root,
             worker_root,
@@ -79,28 +85,7 @@ def grade_one_submission(
         worker_submission.mkdir(exist_ok=True)
         worker_results.mkdir(exist_ok=True)
 
-    # shutil.copytree(autograder_root, worker_root, dirs_exist_ok=True)
-    # worker_autograder = Path(worker_root) / "autograder"
-    # worker_submission = Path(worker_root) / "submission"
-    # worker_results = Path(worker_root) / "results"
-    #
-    # shutil.copytree(
-    #     autograder_root,
-    #     worker_autograder,
-    #     ignore=shutil.ignore_patterns(
-    #         "venv",
-    #         "__pycache__",
-    #         ".git",
-    #         ".pytest_cache",
-    #     ),
-    # )
-    #
-    # worker_submission.mkdir(exist_ok=True)
-    # worker_results.mkdir(exist_ok=True)
-
     # TODO: better version of extracting worker src files
-    (config["project_location"].strip("/\\").replace("/", os.sep))
-
     if lang == Language.JAVA:
         project_location = config["project_location"]
 
@@ -116,10 +101,15 @@ def grade_one_submission(
             worker_root,
             project_location,
         )
-    else:
+    elif use_docker:
         worker_src = os.path.join(
             worker_root,
             "submission",
+        )
+    else:
+        worker_src = os.path.join(
+            worker_root,
+            config["project_location"].strip("/\\").replace("/", os.sep),
         )
 
     os.makedirs(worker_src, exist_ok=True)
@@ -206,7 +196,7 @@ def grade_one_submission(
             with open(output_path, "w", encoding="utf-8") as out:
                 json.dump(parsed, out, indent=4)
 
-        else:  # C autograder
+        elif use_docker:  # C autograder in the Linux runtime image
             log_path = os.path.splitext(output_path)[0] + "_stdout.txt"
 
             results_path = os.path.join(
@@ -223,7 +213,7 @@ def grade_one_submission(
                 f"type=bind,source={Path(worker_root).resolve()},target=/work",
                 "-w",
                 "/work/autograder",
-                "gavel-c-runtime",
+                C_RUNTIME_IMAGE,
                 "python3",
                 "main.py",
             ]
@@ -264,11 +254,57 @@ def grade_one_submission(
 
             shutil.copy(results_path, output_path)
 
+        else:  # C autograder run with the local Python
+            log_path = os.path.splitext(output_path)[0] + "_stdout.txt"
+            results_path = os.path.join(worker_root, "results", "results.json")
+
+            if os.path.exists(results_path):
+                os.remove(results_path)
+
+            result = subprocess.run(
+                [sys.executable, "main.py"],
+                cwd=worker_root,
+                capture_output=True,
+                text=True,
+                shell=False,
+                timeout=timeout,
+            )
+            with open(log_path, "w", encoding="utf-8") as out:
+                out.write(result.stdout)
+            if result.returncode != 0 or not os.path.exists(results_path):
+                raise AutograderRunFailed(
+                    f"main.py exited with status {result.returncode}",
+                    result.returncode,
+                    result.stdout,
+                    result.stderr,
+                )
+
+            shutil.copy(results_path, output_path)
+
     finally:
         # clean up directory
         _remove_worker(worker_root)
     time_elapsed = time.perf_counter() - start
     return f"{filename}: done (elapsed time: {time_elapsed} seconds)"
+
+
+@functools.lru_cache(maxsize=1)
+def _docker_available() -> bool:
+    """
+    True when Docker is installed and running and the C runtime image has been
+    built. Otherwise C autograders run main.py with the local Python instead.
+    """
+    if shutil.which("docker") is None:
+        return False
+    try:
+        result = subprocess.run(
+            ["docker", "image", "inspect", C_RUNTIME_IMAGE],
+            capture_output=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0
 
 
 def _remove_worker(worker_root):

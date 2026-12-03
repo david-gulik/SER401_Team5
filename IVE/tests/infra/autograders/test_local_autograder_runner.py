@@ -26,6 +26,15 @@ def _scratch_folders() -> set[str]:
     return {p.name for p in temp.iterdir() if p.name.startswith("autograder_")}
 
 
+@pytest.fixture(autouse=True)
+def without_docker(monkeypatch):
+    """These fixture autograders are plain Python, so they always run on the host."""
+    monkeypatch.setattr(
+        "GAVEL.infra.autograders.parallel_autograder_client._docker_available",
+        lambda: False,
+    )
+
+
 @pytest.fixture
 def submission(tmp_path: Path) -> Path:
     folder = tmp_path / "anon_4821"
