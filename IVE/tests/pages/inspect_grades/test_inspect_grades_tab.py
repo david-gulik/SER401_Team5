@@ -878,6 +878,70 @@ def test_correction_error_resets_when_switching_assignments(qapp, theme, monkeyp
     tab.deleteLater()
 
 
+def test_selecting_proxy_mapping_updates_grade_matrix(qapp, theme, monkeypatch):
+    tab, vm = _tab(theme)
+    tab.set_course(COURSE)
+
+    assignment = vm.assignments[1]
+    mapping_name = (
+        f"{COURSE.key.subject.lower()}"
+        f"{COURSE.key.catalog_number}"
+        f"_m{assignment.module_number}"
+    )
+
+    monkeypatch.setitem(MAPPINGS, mapping_name, object())
+
+    calculation_calls = []
+
+    def fake_calculated_proxy_scores(self):
+        calculation_calls.append(self.selected_proxy_mapping_name)
+
+        if self.selected_proxy_mapping_name == mapping_name:
+            return {
+                100002: {
+                    "crit_1": 3.0,
+                    "crit_2": 2.0,
+                }
+            }
+
+        return {}
+
+    monkeypatch.setattr(
+        InspectGradesViewModel,
+        "calculated_proxy_scores",
+        fake_calculated_proxy_scores,
+    )
+
+    tab.assignment_combo.setCurrentIndex(2)
+
+    assert tab.proxy_mapping_combo.isEnabled()
+    assert tab.proxy_mapping_combo.count() == 2
+    assert tab.proxy_mapping_combo.itemData(1) == mapping_name
+
+    assert vm.selected_proxy_mapping_name is None
+    assert tab.student_grade_matrix.table.item(1, 2).text() == "—"
+
+    tab.proxy_mapping_combo.setCurrentIndex(1)
+
+    assert vm.selected_proxy_mapping_name == mapping_name
+    assert calculation_calls[-1] == mapping_name
+
+    assert tab._proxy_scores_by_student == {
+        100002: {
+            "crit_1": 3.0,
+            "crit_2": 2.0,
+        }
+    }
+
+    matrix = tab.student_grade_matrix.table
+
+    assert matrix.item(1, 1).text() == "4"
+    assert matrix.item(1, 2).text() == "5"
+    assert matrix.item(1, 3).text() == "-1"
+
+    tab.deleteLater()
+
+
 def test_calculated_proxy_scores_populate_student_matrix(qapp, theme, monkeypatch):
     monkeypatch.setattr(
         InspectGradesViewModel,

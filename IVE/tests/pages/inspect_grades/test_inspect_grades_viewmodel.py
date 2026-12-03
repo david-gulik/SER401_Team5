@@ -592,6 +592,75 @@ def test_resolve_mapping_name_for_supported_course(vm):
     assert vm.resolve_mapping_name() == "ser334_m2"
 
 
+def test_selects_registered_proxy_mapping(vm):
+    vm.select_course(COURSE)
+    vm.select_assignment(vm.assignments[1])
+
+    assert vm.resolve_mapping_name() is None
+
+    vm.select_proxy_mapping("ser334_m2")
+
+    assert vm.selected_proxy_mapping_name == "ser334_m2"
+    assert vm.resolve_mapping_name() == "ser334_m2"
+
+
+def test_rejects_unregistered_proxy_mapping(vm):
+    vm.select_course(COURSE)
+    vm.select_assignment(vm.assignments[1])
+
+    with pytest.raises(ValueError, match="not registered"):
+        vm.select_proxy_mapping("unknown_mapping")
+
+    assert vm.selected_proxy_mapping_name is None
+
+
+def test_clearing_proxy_mapping_restores_automatic_resolution(vm):
+    course = CourseFolder(
+        path=Path("unused"),
+        key=CourseKey.parse("ser334_25sc_12345"),
+    )
+
+    vm.selected_course = course
+    vm.selected_assignment = AssignmentEntry(
+        canvas_id=12345,
+        name="Module 2",
+        module_number=2,
+        has_rubric=True,
+    )
+
+    vm.select_proxy_mapping("ser334_m3")
+    assert vm.resolve_mapping_name() == "ser334_m3"
+
+    vm.select_proxy_mapping(None)
+
+    assert vm.selected_proxy_mapping_name is None
+    assert vm.resolve_mapping_name() == "ser334_m2"
+
+
+def test_switching_assignments_clears_proxy_mapping(vm):
+    vm.select_course(COURSE)
+    vm.select_assignment(vm.assignments[0])
+
+    vm.select_proxy_mapping("ser334_m2")
+    assert vm.selected_proxy_mapping_name == "ser334_m2"
+
+    vm.select_assignment(vm.assignments[1])
+
+    assert vm.selected_proxy_mapping_name is None
+
+
+def test_switching_courses_clears_proxy_mapping(vm):
+    vm.select_course(COURSE)
+    vm.select_assignment(vm.assignments[1])
+
+    vm.select_proxy_mapping("ser334_m2")
+    assert vm.selected_proxy_mapping_name == "ser334_m2"
+
+    vm.select_course(None)
+
+    assert vm.selected_proxy_mapping_name is None
+
+
 def test_resolve_mapping_name_for_unsupported_course(vm):
     vm.select_course(COURSE)
     vm.select_assignment(vm.assignments[1])
