@@ -2,7 +2,10 @@ import json
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from GAVEL.infra.autograders.autograder_evaluation_comparisons import load_submission_results,load_proxy_submission_results
+from GAVEL.infra.autograders.autograder_evaluation_comparisons import (
+    load_proxy_submission_results,
+    load_submission_results,
+)
 
 
 def test_load_submission_results(tmp_path: Path):
@@ -63,9 +66,8 @@ def test_load_submission_results(tmp_path: Path):
         assert results["111"]["total"] == 5
         assert results["222"]["total"] == 8
 
-@patch(
-    "GAVEL.infra.autograders.autograder_evaluation_comparisons.compute_proxy_grade"
-)
+
+@patch("GAVEL.infra.autograders.autograder_evaluation_comparisons.compute_proxy_grade")
 def test_load_proxy_submission_results(
     mock_proxy,
     tmp_path,
@@ -97,4 +99,3 @@ def test_load_proxy_submission_results(
     )
 
     assert "12345" in results
-
