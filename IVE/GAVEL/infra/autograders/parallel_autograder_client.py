@@ -1,3 +1,4 @@
+import functools
 import json
 import logging
 import os
@@ -12,7 +13,9 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from enum import Enum
 from pathlib import Path
 
-# TODO: figure out C stuff
+# TODO: figure out why C is failing stability checks while running fine in manual runner page
+
+C_RUNTIME_IMAGE = "gavel-c-runtime"
 
 
 class Language(Enum):
@@ -21,10 +24,15 @@ class Language(Enum):
 
 
 class AutograderRunFailed(RuntimeError):
-    """The autograder process ended without usable results."""
-
-    def __init__(self, message, returncode, stdout, stderr):
+    def __init__(
+        self,
+        message: str,
+        returncode: int | None = None,
+        stdout: str | None = None,
+        stderr: str | None = None,
+    ):
         super().__init__(message)
+
         self.returncode = returncode
         self.stdout = stdout
         self.stderr = stderr
@@ -48,17 +56,61 @@ def grade_one_submission(
 
     # clone workspace
     worker_root = tempfile.mkdtemp(prefix=f"autograder_worker_{filename.split('.')[0]}_")
-    shutil.copytree(autograder_root, worker_root, dirs_exist_ok=True)
+
+    use_docker = lang != Language.JAVA and _docker_available()
+
+    if not use_docker:
+        shutil.copytree(
+            autograder_root,
+            worker_root,
+            dirs_exist_ok=True,
+        )
+
+    else:
+        worker_autograder = Path(worker_root) / "autograder"
+        worker_submission = Path(worker_root) / "submission"
+        worker_results = Path(worker_root) / "results"
+
+        shutil.copytree(
+            autograder_root,
+            worker_autograder,
+            ignore=shutil.ignore_patterns(
+                "venv",
+                "__pycache__",
+                ".git",
+                ".pytest_cache",
+            ),
+        )
+
+        worker_submission.mkdir(exist_ok=True)
+        worker_results.mkdir(exist_ok=True)
 
     # TODO: better version of extracting worker src files
-    config_proj_loc = config["project_location"][:-1].replace("/", os.sep)
-
     if lang == Language.JAVA:
-        worker_src = os.path.join(worker_root, config_proj_loc[19:])
-        # print(f"Java worker_src: {worker_src}")
+        project_location = config["project_location"]
+
+        prefix = "/autograder/source/"
+
+        if project_location.startswith(prefix):
+            project_location = project_location[len(prefix) :]
+
+        project_location = project_location.strip("/\\")
+        project_location = project_location.replace("/", os.sep)
+
+        worker_src = os.path.join(
+            worker_root,
+            project_location,
+        )
+    elif use_docker:
+        worker_src = os.path.join(
+            worker_root,
+            "submission",
+        )
     else:
-        worker_src = os.path.join(worker_root, config_proj_loc)
-        # print(f"C worker_src: {worker_src}")
+        worker_src = os.path.join(
+            worker_root,
+            config["project_location"].strip("/\\").replace("/", os.sep),
+        )
 
     os.makedirs(worker_src, exist_ok=True)
 
@@ -109,6 +161,12 @@ def grade_one_submission(
 
     try:
         if lang == Language.JAVA:
+            log.info(f"worker_src = {worker_src}")
+
+            for req in required_files:
+                path = os.path.join(worker_src, req)
+
+                log.info(f"{req}: exists={os.path.exists(path)} path={path}")
             result = subprocess.run(
                 ["mvn", "-q", "compile", "exec:java"],
                 cwd=worker_root,
@@ -119,7 +177,11 @@ def grade_one_submission(
             )
             if result.returncode != 0:
                 raise AutograderRunFailed(
-                    f"mvn exited with status {result.returncode}",
+                    (
+                        f"mvn exited with status {result.returncode}\n\n"
+                        f"STDOUT:\n{result.stdout}\n\n"
+                        f"STDERR:\n{result.stderr}"
+                    ),
                     result.returncode,
                     result.stdout,
                     result.stderr,
@@ -134,7 +196,65 @@ def grade_one_submission(
             with open(output_path, "w", encoding="utf-8") as out:
                 json.dump(parsed, out, indent=4)
 
-        else:  # C autograder
+        elif use_docker:  # C autograder in the Linux runtime image
+            log_path = os.path.splitext(output_path)[0] + "_stdout.txt"
+
+            results_path = os.path.join(
+                worker_root,
+                "results",
+                "results.json",
+            )
+
+            docker_cmd = [
+                "docker",
+                "run",
+                "--rm",
+                "--mount",
+                f"type=bind,source={Path(worker_root).resolve()},target=/work",
+                "-w",
+                "/work/autograder",
+                C_RUNTIME_IMAGE,
+                "python3",
+                "main.py",
+            ]
+
+            result = subprocess.run(
+                docker_cmd,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+            )
+
+            with open(log_path, "w", encoding="utf-8") as out:
+                out.write(result.stdout)
+
+                out.write("\n=== STDERR ===\n")
+
+                out.write(result.stderr)
+
+            if result.returncode != 0:
+                raise AutograderRunFailed(
+                    (
+                        f"Docker exited with status {result.returncode}\n\n"
+                        f"STDOUT:\n{result.stdout}\n\n"
+                        f"STDERR:\n{result.stderr}"
+                    ),
+                    result.returncode,
+                    result.stdout,
+                    result.stderr,
+                )
+
+            if not os.path.exists(results_path):
+                raise AutograderRunFailed(
+                    "Autograder produced no results.json",
+                    result.returncode,
+                    result.stdout,
+                    result.stderr,
+                )
+
+            shutil.copy(results_path, output_path)
+
+        else:  # C autograder run with the local Python
             log_path = os.path.splitext(output_path)[0] + "_stdout.txt"
             results_path = os.path.join(worker_root, "results", "results.json")
 
@@ -166,6 +286,25 @@ def grade_one_submission(
         _remove_worker(worker_root)
     time_elapsed = time.perf_counter() - start
     return f"{filename}: done (elapsed time: {time_elapsed} seconds)"
+
+
+@functools.lru_cache(maxsize=1)
+def _docker_available() -> bool:
+    """
+    True when Docker is installed and running and the C runtime image has been
+    built. Otherwise C autograders run main.py with the local Python instead.
+    """
+    if shutil.which("docker") is None:
+        return False
+    try:
+        result = subprocess.run(
+            ["docker", "image", "inspect", C_RUNTIME_IMAGE],
+            capture_output=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0
 
 
 def _remove_worker(worker_root):
@@ -220,6 +359,10 @@ def autograde_submissions_folder(
     config_file_location = os.path.join(autograder_folder_arg, "config.json")
     with open(config_file_location, encoding="utf-8") as file:
         config = json.load(file)
+
+    if "files_required" not in config and "required_files" in config:
+        config["files_required"] = config["required_files"]
+
     # Determine autograder root
     autograder_root = autograder_folder_arg
     # Ensure output folder exists
@@ -263,7 +406,9 @@ def autograde_submissions_folder(
         )
         return time.perf_counter() - start
     except Exception:
-        log.warning(
-            f"Autograding failed!! ({Path(input_folder).name} using autograder {Path(autograder_folder_arg).name}.)"
+        log.exception(
+            f"Autograding failed!! "
+            f"({Path(input_folder).name} using "
+            f"autograder {Path(autograder_folder_arg).name}.)"
         )
-        return Exception
+        raise
