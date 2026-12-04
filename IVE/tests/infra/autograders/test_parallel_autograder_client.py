@@ -196,6 +196,10 @@ def test_java_output_exists(tmp_path):
     assert result == "Student.java: already exists"
 
 
+@patch(
+    "GAVEL.infra.autograders.parallel_autograder_client._docker_available",
+    new=lambda: True,
+)
 @patch("GAVEL.infra.autograders.parallel_autograder_client.subprocess.run")
 def test_c_success(mock_run, tmp_path):
 
@@ -249,6 +253,10 @@ def test_c_success(mock_run, tmp_path):
     assert "done" in result
 
 
+@patch(
+    "GAVEL.infra.autograders.parallel_autograder_client._docker_available",
+    new=lambda: True,
+)
 @patch("GAVEL.infra.autograders.parallel_autograder_client.subprocess.run")
 def test_c_docker_failure(mock_run, tmp_path):
 
@@ -289,6 +297,10 @@ def test_c_docker_failure(mock_run, tmp_path):
     assert exc.value.returncode == 125
 
 
+@patch(
+    "GAVEL.infra.autograders.parallel_autograder_client._docker_available",
+    new=lambda: True,
+)
 @patch("GAVEL.infra.autograders.parallel_autograder_client.subprocess.run")
 def test_c_no_results_file(mock_run, tmp_path):
 
