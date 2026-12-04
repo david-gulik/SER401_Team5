@@ -761,6 +761,7 @@ class DownloadViewModel(QObject):
             last_saved_path=str(res.saved_path),
             completed=self._state.completed | {ROSTER_DOWNLOAD},
         )
+        self._logger.info(res.message)
         self.state_changed.emit(self._state)
         self.event_raised.emit(ShowInfo(res.message))
 
@@ -895,6 +896,7 @@ class DownloadViewModel(QObject):
             last_saved_path=str(res.saved_path),
             completed=self._state.completed | {name},
         )
+        self._logger.info(res.message)
         self.state_changed.emit(self._state)
         self.event_raised.emit(ShowInfo(res.message))
 
@@ -1484,8 +1486,10 @@ class DownloadViewModel(QObject):
                     completed.add(name)
                     refuse(name, [exc.relative_path])
                 except Exception as exc:  # noqa: BLE001
+                    logger.error(f"Download All: {name} failed: {exc}")
                     failures.append(f"{name}: {exc}")
                 else:
+                    logger.info(f"Download All: {name} saved to {last_path}")
                     successes.append(name)
                     completed.add(name)
 

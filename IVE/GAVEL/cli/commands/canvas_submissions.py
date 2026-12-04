@@ -70,7 +70,10 @@ def handle_canvas_submissions_download(ctx: AppContext, args: Namespace) -> int:
     except ArtifactExistsError as exc:
         print(str(exc), file=sys.stderr)
         return 1
-    except (RuntimeError, ValueError) as exc:
+    except Exception as exc:  # noqa: BLE001
+        ctx.logger.error(
+            f"Assignment submissions download failed for assignment {assignment_id}: {exc}"
+        )
         print(f"Error: {exc}", file=sys.stderr)
         return 1
     for failed in result.failed_attachments:
@@ -79,6 +82,7 @@ def handle_canvas_submissions_download(ctx: AppContext, args: Namespace) -> int:
             f"(user {failed.user_id}, attachment {failed.attachment_id}): {failed.error}",
             file=sys.stderr,
         )
+    ctx.logger.info(result.message)
     print(f"[SUBMISSIONS] {result.message}")
     return 1 if result.failed_attachments else 0
 
