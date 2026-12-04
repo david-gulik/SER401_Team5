@@ -41,6 +41,7 @@ def handle_gradescope_download(ctx: AppContext, args: Namespace) -> int:
         print(str(exc), file=sys.stderr)
         return 1
     except RuntimeError as exc:
+        ctx.logger.error(f"Gradescope download failed: {exc}")
         print(f"Error: {exc}", file=sys.stderr)
         return 2
     except Exception as exc:  # noqa: BLE001

@@ -56,9 +56,11 @@ def handle_rubric_assessment_download(ctx: AppContext, args: Namespace) -> int:
     except ArtifactExistsError as exc:
         print(str(exc), file=sys.stderr)
         return 1
-    except (RuntimeError, ValueError) as exc:
+    except Exception as exc:  # noqa: BLE001
+        ctx.logger.error(f"Rubric assessment download failed for assignment {assignment_id}: {exc}")
         print(f"Error: {exc}", file=sys.stderr)
         return 1
+    ctx.logger.info(result.message)
     print(f"[RUBRIC] {result.message}")
     return 0
 
