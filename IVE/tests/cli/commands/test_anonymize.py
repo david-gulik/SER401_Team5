@@ -107,6 +107,20 @@ def write_rubric(snapshot_dir: Path) -> None:
     )
 
 
+def test_a_rerun_removes_files_from_an_earlier_run(tmp_path: Path, capsys):
+    snapshot_dir = tmp_path / "snapshot"
+    write_consent_form(snapshot_dir)
+    stale = snapshot_dir / "anonymized" / "gradescope_submissions" / "m1" / "submission_2"
+    stale.mkdir(parents=True)
+    (stale / "Main.java").write_text("withdrawn student's code", encoding="utf-8")
+
+    result = handle_anonymize_run(make_context(), Namespace(dataset_dir=str(snapshot_dir)))
+
+    assert result == 0
+    assert not stale.exists()
+    assert (snapshot_dir / "anonymized" / "consent_form.csv").exists()
+
+
 def test_successful_run_returns_0_and_prints_summary(
     tmp_path: Path,
     capsys,

@@ -38,5 +38,6 @@ def handle_canvas_gradebook_download(ctx: AppContext, args: Namespace) -> int:
         print(f"Failed to download gradebook CSV: {exc}", file=sys.stderr)
         return 1
 
+    ctx.logger.info(result.message)
     print(result.message)
     return 0

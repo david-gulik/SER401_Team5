@@ -52,11 +52,15 @@ def env(qapp, theme, tmp_path: Path, monkeypatch) -> SimpleNamespace:
 
 
 def search(env, qapp) -> None:
-    """Search sections; the picker selects the first one (87275) when filled."""
+    """Search sections; the picker selects the first one (87275) when filled.
+
+    Selecting it picks the matching course, which starts its own background
+    load of quizzes and assignments, so pump until that settles as well.
+    """
     env.vm.set_subject("SER")
     env.vm.set_catalog_number("402")
     env.vm.find_sections()
-    wait_for_workers(qapp)
+    pump(qapp)
 
 
 def type_class_number(env, text: str) -> None:

@@ -34,9 +34,11 @@ def handle_consent_form_download(ctx: AppContext, args: Namespace) -> int:
     except ArtifactExistsError as exc:
         print(str(exc), file=sys.stderr)
         return 1
-    except (RuntimeError, ValueError) as exc:
+    except Exception as exc:  # noqa: BLE001
+        ctx.logger.error(f"Consent form download failed: {exc}")
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
+    ctx.logger.info(result.message)
     print(f"[CONSENT_FORM] {result.message}")
     return 0

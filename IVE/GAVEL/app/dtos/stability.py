@@ -10,6 +10,12 @@ A run that timed out or crashed gives no result for any test. That is a fact
 about the submission's execution rather than about one test, so it is
 reported on the submission, and a test is judged Pass or Changed on the runs
 that did complete.
+
+A run can also complete without testing the submission: the autograder turns
+it away, usually because a required file is missing, and gives a score and a
+message alone. A submission turned away on every completed run takes no part
+in any test. One that is tested on some runs and turned away on others is
+Changed on every test, because its result differed between runs.
 """
 
 from __future__ import annotations
@@ -166,10 +172,17 @@ class ExecutionRecord:
     scores: tuple[GradescopeTestScore, ...] = ()
     error: str | None = None
     output_tail: str = ""
+    # What the autograder said in place of test results, when it gave none.
+    message: str | None = None
 
     @property
     def completed(self) -> bool:
         return self.status is AutograderRunStatus.COMPLETED
+
+    @property
+    def untested(self) -> bool:
+        """Completed with no test results: the autograder turned the submission away."""
+        return self.completed and not self.scores
 
 
 @dataclass(frozen=True)
@@ -203,6 +216,24 @@ class StabilityReport:
 
     def tests_in(self, state: StabilityState) -> tuple[ItemStability, ...]:
         return tuple(test for test in self.tests if test.state is state)
+
+    def untested_runs(self, submission: str) -> tuple[int, ...]:
+        """The runs (1-based) that completed without testing this submission."""
+        return tuple(
+            sorted(e.run for e in self.executions if e.submission == submission and e.untested)
+        )
+
+    @property
+    def untested_submissions(self) -> tuple[str, ...]:
+        """Submissions the autograder never tested: every run that completed turned them away."""
+        names = []
+        for submission in self.submissions:
+            completed = [
+                e for e in self.executions if e.submission == submission.name and e.completed
+            ]
+            if completed and all(e.untested for e in completed):
+                names.append(submission.name)
+        return tuple(names)
 
     @property
     def executions_total(self) -> int:

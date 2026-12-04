@@ -163,6 +163,7 @@ def report_to_json(report: StabilityReport) -> str:
                 ],
                 "error": e.error,
                 "output_tail": e.output_tail,
+                "message": e.message,
             }
             for e in report.executions
         ],
@@ -217,6 +218,8 @@ def report_from_json(text: str) -> StabilityReport:
                 ),
                 error=e["error"],
                 output_tail=e["output_tail"],
+                # Reports saved before runs could carry a message have none.
+                message=e.get("message"),
             )
             for e in data["executions"]
         ),

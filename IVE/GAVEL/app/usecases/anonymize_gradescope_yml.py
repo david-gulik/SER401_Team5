@@ -78,31 +78,32 @@ class AnonymizeGradescopeYMLUseCase:
 
             # Collect SIDs safely
             sids = set()
+            unreadable = False
             for s in submitters:
                 sid_raw = s.get(":sid")
                 if sid_raw is None:
                     print(f"Warning: submitter missing SID in {key}")
+                    unreadable = True
                     continue
                 try:
                     sid = int(sid_raw)
                 except ValueError:
                     print(f"Warning: non-integer SID in {key}: {sid_raw}")
+                    unreadable = True
                     continue
                 sids.add(sid)
 
-            # If none of the submitters are consented → delete whole submission
-            if sids.isdisjoint(consented):
+            # A group submission is every member's work, so it is kept only when
+            # every member is known and consented, the same rule the submission
+            # files follow. Otherwise the whole submission is left out.
+            if unreadable or not sids or not sids <= consented or not sids <= id_map.keys():
                 downselected.append(key)
                 downselected_count += 1
                 continue
 
-            # Otherwise anonymize ALL submitters
             filtered_submitters = []
             for s in submitters:
-                sid_raw = s.get(":sid")
-                if sid_raw is None:
-                    continue
-                sid = int(sid_raw)
+                sid = int(s[":sid"])
 
                 # Rewrite sid, anonymize name/email. The email's local part is
                 # the anonymized gradebook SIS Login ID and roster ASURITE, so

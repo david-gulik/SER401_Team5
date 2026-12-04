@@ -15,7 +15,12 @@ from GAVEL.app.usecases.check_stability import (
 )
 from GAVEL.pages.stability_check.results_view import Grouping, ResultsView, SortOrder
 from GAVEL.pages.stability_check.submission_detail_dialog import SubmissionDetailDialog
-from tests.fakes.autograder_runner import FakeAutograderRunner, completed, timed_out
+from tests.fakes.autograder_runner import (
+    FakeAutograderRunner,
+    completed,
+    timed_out,
+    turned_away,
+)
 
 FULL = {"Adds": (2.0, 2.0), "Prints": (1.0, 1.0), "Sorts": (3.0, 3.0)}
 MAPPING = ProxyGradeMapping(
@@ -236,6 +241,86 @@ def test_stable_submissions_hide_until_asked(view, tmp_path):
     rows = _children(_top(view)[0])
     assert [r.text(0) for r in rows] == ["anon_1", "anon_2", "anon_3"]
     assert rows[0].text(3) == "6 of 6"
+
+
+def _turned_away(name, index):
+    """The autograder never tests anon_1, and skips anon_3 on its second run."""
+    if name == "anon_1":
+        return turned_away("Error: Cannot find required file(s): ['schedule.c']")
+    if name == "anon_3" and index == 1:
+        return turned_away("Error: the build timed out")
+    return completed(FULL)
+
+
+def test_a_submission_the_autograder_never_tested_is_shown_as_not_tested(view, tmp_path):
+    view.set_report(_report(tmp_path, script=_turned_away, runs=3), mapping=MAPPING)
+
+    assert view.headline_label.text() == (
+        "3 tests changed result between runs. The autograder did not test 1 submission."
+    )
+    view.set_grouping(Grouping.SUBMISSION)
+    view.show_stable_check.setChecked(True)
+
+    tops = _top(view)
+    assert [t.text(0) for t in tops] == ["Changed · 1 submission", "Stable · 2 submissions"]
+    anon_1 = _find(_children(tops[1]), "anon_1")
+    assert anon_1.text(1) == "0 of 3"
+    assert view.tree.itemWidget(anon_1, 2).text == "not tested"
+    note, folder, inspect = _children(anon_1)
+    assert note.text(0) == "Runs with no test results · not tested ×3"
+    assert [r.text(0) for r in _children(note)] == ["Run 1", "Run 2", "Run 3"]
+    assert _children(note)[0].text(2) == (
+        "0.2 s · no test results · Error: Cannot find required file(s): ['schedule.c']"
+    )
+    assert folder.text(0) == "Open submission folder"
+
+    anon_3 = _find(_children(tops[0]), "anon_3")
+    assert anon_3.text(1) == "3 of 3"
+    assert view.tree.itemWidget(anon_3, 2).text == "67% · 6/9"
+    notes = [c.text(0) for c in _children(anon_3)]
+    assert "Runs with no test results · not tested ×1" in notes
+    assert not any(text.startswith("Runs with no result") for text in notes)
+
+
+def test_a_run_that_was_not_tested_says_so_under_the_test(view, tmp_path):
+    view.set_report(_report(tmp_path, script=_turned_away, runs=3), mapping=MAPPING)
+    opened = []
+    view.dialog_launcher = opened.append
+
+    [changed] = _top(view)
+    assert changed.text(0) == "Changed · 3 tests"
+    adds = _find(_children(changed), "Adds")
+    # anon_1 was never tested, so it is not one of this test's submissions.
+    assert adds.text(2) == "1 of 2"
+    assert view.tree.itemWidget(adds, 1).text == "83% · 5/6"
+    [anon_3] = _children(adds)
+    assert anon_3.text(2) == "2/2 pts ×2 · no result ×1"
+    usual, untested, all_runs = _children(anon_3)[:3]
+    assert usual.text(0) == "2/2 pts · usual result"
+    assert untested.text(0) == ("no result · no result: the autograder did not test the submission")
+    [run_2] = _children(untested)
+    assert run_2.text(2) == "0.2 s · no test results · Error: the build timed out"
+
+    view.tree.itemClicked.emit(all_runs, 0)
+
+    [dialog] = opened
+    groups = [dialog.tree.topLevelItem(i) for i in range(dialog.tree.topLevelItemCount())]
+    assert [g.text(0) for g in groups] == [
+        "2/2 pts · usual result",
+        "no result: the autograder did not test the submission",
+    ]
+    [run_row] = _children(groups[1])
+    assert [run_row.text(column) for column in range(3)] == [
+        "Run 2",
+        "0.2 s",
+        "no test results · Error: the build timed out",
+    ]
+    run_dialogs = []
+    dialog.dialog_launcher = run_dialogs.append
+    dialog.tree.itemDoubleClicked.emit(run_row, 0)
+    assert run_dialogs[0].summary_label.text() == (
+        "Completed after 0.2 s · ser334_m9_grader\nNo test results: Error: the build timed out"
+    )
 
 
 def test_submission_sorting(view, tmp_path):

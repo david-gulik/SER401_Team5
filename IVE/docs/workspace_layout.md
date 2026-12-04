@@ -38,8 +38,9 @@ This layout was agreed with Dr. Acuña on 2026-09-10.
 
 `original/` and `anonymized/` have exactly the same shape, with one exception:
 an assignment's `submissions.json` holds names and Canvas IDs and is never
-written to `anonymized/`. Sharing a course means zipping the course folder and
-deleting `original/` first.
+written to `anonymized/`. To share a course, share only its `anonymized/` folder.
+`manifest.json` in the course folder records consent overrides by SIS ID, so it
+must not be shared.
 
 In `anonymized/`, an assignment's `submissions.zip` and `extracted/` hold only
 consenting students' files, renamed to

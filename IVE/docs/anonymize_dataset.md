@@ -89,6 +89,10 @@ snapshot/
 
 `submissions.json` is not written to `anonymized/`.
 
+Each run replaces what an earlier run wrote to `anonymized/`, so a student who has since withdrawn consent is removed. The `evaluations/` and `reports/` folders the Autograders pages write there are kept.
+
+A group submission on Gradescope is kept only when every member of the group consented.
+
 The original files remain unchanged.
 
 ---
