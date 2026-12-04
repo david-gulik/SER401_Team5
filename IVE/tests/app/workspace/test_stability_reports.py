@@ -91,6 +91,32 @@ def test_a_report_saved_without_test_numbers_still_opens(tmp_path):
     assert [t.number for t in restored.tests] == [None]
 
 
+def test_the_message_of_an_untested_run_round_trips(tmp_path):
+    report = _report(tmp_path, datetime(2026, 11, 16, 14, 0, 0))
+    first, *rest = report.executions
+    untested = dataclasses.replace(
+        first, scores=(), message="Error: Cannot find required file(s)", output_tail="checking"
+    )
+    noted = dataclasses.replace(report, executions=(untested, *rest))
+
+    restored = report_from_json(report_to_json(noted))
+
+    assert restored == noted
+    assert restored.executions[0].untested
+    assert restored.executions[0].message == "Error: Cannot find required file(s)"
+
+
+def test_a_report_saved_without_run_messages_still_opens(tmp_path):
+    report = _report(tmp_path, datetime(2026, 11, 16, 14, 0, 0))
+    data = json.loads(report_to_json(report))
+    for execution in data["executions"]:
+        del execution["message"]
+
+    restored = report_from_json(json.dumps(data))
+
+    assert restored == report
+
+
 def test_json_carries_a_schema_version_and_plain_values(tmp_path):
     report = _report(tmp_path, datetime(2026, 11, 16, 14, 0, 0))
 

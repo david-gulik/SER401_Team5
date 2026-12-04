@@ -18,6 +18,7 @@ from tests.fakes.autograder_runner import (
     completed,
     crashed,
     timed_out,
+    turned_away,
 )
 
 FULL = {"Adds two numbers": (2.0, 2.0), "Prints the total": (1.0, 1.0)}
@@ -174,6 +175,75 @@ def test_a_submission_that_always_crashes_leaves_the_tests_stable(tmp_path):
     assert adds.affected == ()
     assert report.verdict is StabilityState.BROKE
     assert report.submissions_affected == 1
+
+
+def test_a_submission_the_autograder_never_tests_takes_no_part_in_the_tests(tmp_path):
+    def script(name, index):
+        if name == "anon_1":
+            return turned_away("Error: Cannot find required file(s)", output_tail="checking")
+        return completed(FULL, output_tail="graded")
+
+    report = CheckStabilityUseCase(FakeAutograderRunner(script)).execute(_request(tmp_path))
+
+    for test in report.tests:
+        assert test.state is StabilityState.PASS
+        assert (test.runs_agreed, test.runs_total, test.runs_broke) == (8, 8, 0)
+        assert test.submissions_total == 2
+    assert report.verdict is StabilityState.PASS
+    assert report.broken_submissions == ()
+    assert report.submissions_affected == 0
+    assert report.untested_submissions == ("anon_1",)
+    assert report.untested_runs("anon_1") == (1, 2, 3, 4)
+    assert report.untested_runs("anon_2") == ()
+    [anon_1] = [s for s in report.submissions if s.name == "anon_1"]
+    assert (anon_1.runs_completed, anon_1.runs_broke) == (4, 0)
+    [first] = [e for e in report.executions if e.submission == "anon_1" and e.run == 1]
+    assert first.untested
+    assert first.message == "Error: Cannot find required file(s)"
+    # What a tested run printed is dropped; a run that tested nothing keeps it.
+    assert first.output_tail == "checking"
+    assert {e.output_tail for e in report.executions if e.submission == "anon_2"} == {""}
+
+
+def test_a_submission_tested_on_some_runs_only_is_changed(tmp_path):
+    def script(name, index):
+        if name == "anon_2" and index == 1:
+            return turned_away()
+        return completed(FULL)
+
+    report = CheckStabilityUseCase(FakeAutograderRunner(script)).execute(_request(tmp_path))
+
+    adds = _test(report, "Adds two numbers")
+    assert adds.state is StabilityState.CHANGED
+    assert (adds.runs_agreed, adds.runs_total, adds.runs_broke, adds.runs_changed) == (11, 12, 1, 0)
+    [entry] = adds.affected
+    assert entry.submission == "anon_2"
+    assert entry.state is StabilityState.CHANGED
+    assert entry.results == (
+        ResultSeen(score=2.0, max_score=2.0, runs=(1, 3, 4)),
+        ResultSeen(score=None, max_score=None, runs=(2,)),
+    )
+    assert report.verdict is StabilityState.CHANGED
+    assert report.untested_submissions == ()
+    assert report.submissions_affected == 1
+
+
+def test_untested_runs_are_kept_apart_from_the_runs_that_broke(tmp_path):
+    def script(name, index):
+        if name == "anon_3":
+            return [completed(FULL), turned_away(), timed_out(300.0), completed(FULL)][index]
+        return completed(FULL)
+
+    report = CheckStabilityUseCase(FakeAutograderRunner(script)).execute(_request(tmp_path))
+
+    [entry] = _test(report, "Prints the total").affected
+    assert entry.results == (
+        ResultSeen(score=1.0, max_score=1.0, runs=(1, 4)),
+        ResultSeen(score=None, max_score=None, runs=(2,)),
+        ResultSeen(score=None, max_score=None, runs=(3,)),
+    )
+    assert [s.name for s in report.broken_submissions] == ["anon_3"]
+    assert report.verdict is StabilityState.BROKE
 
 
 def test_progress_reports_the_run_and_the_submission(tmp_path):

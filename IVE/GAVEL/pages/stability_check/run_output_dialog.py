@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 from PyQt6.QtGui import QFontDatabase
 from PyQt6.QtWidgets import (
     QApplication,
@@ -19,6 +21,8 @@ from GAVEL.theme.context import ThemeContext
 from GAVEL.ui_components.layout import set_spacing
 
 NO_OUTPUT = "The autograder printed nothing."
+NO_RESULT_BROKE = "no result: timed out or crashed"
+NO_RESULT_UNTESTED = "no result: the autograder did not test the submission"
 
 
 class RunOutputDialog(QDialog):
@@ -84,7 +88,26 @@ def run_summary(execution: ExecutionRecord, autograder: str) -> str:
     text = f"{status.capitalize()} after {execution.duration_seconds:.1f} s · {autograder}"
     if execution.error:
         text = f"{text}\n{execution.error}"
+    elif execution.untested:
+        text = f"{text}\nNo test results"
+        if execution.message:
+            text = f"{text}: {execution.message}"
     return text
+
+
+def untested_text(execution: ExecutionRecord) -> str:
+    """One line for a run the autograder completed without testing the submission."""
+    if execution.message:
+        return f"no test results · {execution.message}"
+    return "no test results"
+
+
+def no_result_note(executions: Iterable[ExecutionRecord | None]) -> str:
+    """Why a group of runs gave no result: the submission was not tested, or the runs broke."""
+    known = [execution for execution in executions if execution is not None]
+    if known and all(execution.untested for execution in known):
+        return NO_RESULT_UNTESTED
+    return NO_RESULT_BROKE
 
 
 def run_output_text(execution: ExecutionRecord, autograder: str) -> str:

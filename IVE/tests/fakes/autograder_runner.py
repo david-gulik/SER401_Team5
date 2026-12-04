@@ -84,6 +84,20 @@ def completed(
     )
 
 
+def turned_away(
+    message: str = "Error: Cannot find required file(s): ['answer.txt']",
+    duration_seconds: float = 0.2,
+    output_tail: str = "",
+) -> AutograderRunOutcome:
+    """A completed run in which the autograder gave a message and tested nothing."""
+    return AutograderRunOutcome(
+        status=AutograderRunStatus.COMPLETED,
+        duration_seconds=duration_seconds,
+        output_tail=output_tail,
+        message=message,
+    )
+
+
 def timed_out(timeout_seconds: float = 300.0) -> AutograderRunOutcome:
     return AutograderRunOutcome(
         status=AutograderRunStatus.TIMED_OUT,
