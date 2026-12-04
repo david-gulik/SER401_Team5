@@ -5,6 +5,7 @@ from PyQt6.QtGui import QBrush, QColor
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
+    QFrame,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -49,6 +50,51 @@ class ComparisonCellDelegate(QStyledItemDelegate):
         )
 
         painter.restore()
+
+
+class MatrixResizeHandle(QFrame):
+    def __init__(self, table: QTableWidget) -> None:
+        super().__init__()
+        self.table = table
+        self.start_y = 0
+        self.start_height = 0
+
+        self.setFixedHeight(12)
+        self.setCursor(Qt.CursorShape.SizeVerCursor)
+        self.setToolTip("Drag to resize the Grade Matrix")
+        self.setStyleSheet("""
+            QFrame {
+                background: transparent;
+                border: none;
+            }
+            QFrame:hover {
+                background: rgba(128, 128, 128, 35);
+            }
+        """)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.start_y = event.globalPosition().y()
+            self.start_height = self.table.height()
+            event.accept()
+        else:
+            super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if event.buttons() & Qt.MouseButton.LeftButton:
+            current_y = event.globalPosition().y()
+            new_height = self.start_height + current_y - self.start_y
+
+            self.table.setFixedHeight(max(150, min(int(new_height), 900)))
+            event.accept()
+        else:
+            super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            event.accept()
+        else:
+            super().mouseReleaseEvent(event)
 
 
 class StudentGradeMatrix(QWidget):
@@ -110,6 +156,9 @@ class StudentGradeMatrix(QWidget):
         self.table.verticalHeader().setVisible(False)
 
         self._card.add_row(self.table)
+
+        self.resize_handle = MatrixResizeHandle(self.table)
+        self._card.add_row(self.resize_handle)
 
         self.empty_label = QLabel("No students match the current filters.")
         self.empty_label.setProperty("role", "text_muted")

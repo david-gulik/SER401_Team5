@@ -33,12 +33,7 @@ class InspectGradesTab(ScrollableTab):
         card = SectionCard(theme, "Assignment Selection")
 
         self.assignment_combo = QComboBox()
-        self.autograder_zip_combo = QComboBox()
-        self.autograder_zip_combo.setEnabled(False)
 
-        self.autograder_zip_combo.setToolTip(
-            "Select an available autograder ZIP for the current course."
-        )
         self.status_label = QLabel()
         self.status_label.setProperty("role", "text_muted")
         self.status_label.setWordWrap(True)
@@ -49,7 +44,6 @@ class InspectGradesTab(ScrollableTab):
         form_widget = QWidget()
         form = QFormLayout(form_widget)
         form.addRow("Assignment", self.assignment_combo)
-        form.addRow("Autograder ZIP (Proxy Grades)", self.autograder_zip_combo)
 
         card.add_row(form_widget)
         card.add_row(self.refresh_button)
@@ -106,10 +100,8 @@ class InspectGradesTab(ScrollableTab):
         self.add_stretch()
 
         self.assignment_combo.currentIndexChanged.connect(self._on_assignment_changed)
-        self.autograder_zip_combo.currentIndexChanged.connect(self._on_autograder_zip_changed)
 
         self._render_assignments()
-        self._render_autograder_zips()
 
     def set_course(self, course: CourseFolder | None) -> None:
         self._viewmodel.select_course(course)
@@ -119,7 +111,6 @@ class InspectGradesTab(ScrollableTab):
             "Select a student from the matrix to view grading details."
         )
         self._render_assignments()
-        self._render_autograder_zips()
 
     def refresh(self) -> None:
         previous_assignment = self._viewmodel.selected_assignment
@@ -158,11 +149,37 @@ class InspectGradesTab(ScrollableTab):
         else:
             self.status_label.setText("Select an assignment.")
 
+    def _render_student_matrix(self) -> None:
+        rubric = self._viewmodel.rubric_definition
+
+        self.student_grade_matrix.clear()
+
+        if rubric is None:
+            return
+
+        self.student_grade_matrix.display(
+            self._viewmodel.human_grades,
+            rubric,
+            proxy_scores_by_student=(
+                self._proxy_scores_by_student
+                if self._viewmodel.resolve_mapping_name() is not None
+                and self._viewmodel.proxy_calculation_error is None
+                else None
+            ),
+        )
+
+        if self._viewmodel.corrections:
+            for assessment in self._viewmodel.human_grades:
+                self.student_grade_matrix.update_corrected_row(
+                    assessment,
+                    rubric,
+                    self._viewmodel.corrections,
+                )
+
     def _on_assignment_changed(self, index: int) -> None:
         assignment = self.assignment_combo.itemData(index)
 
         self._viewmodel.select_assignment(assignment)
-        self._render_autograder_zips()
 
         self._proxy_scores_by_student = self._viewmodel.calculated_proxy_scores()
 
@@ -170,65 +187,8 @@ class InspectGradesTab(ScrollableTab):
 
         self.rubric_correction_panel.setEnabled(self._viewmodel.corrections_error is None)
 
-        self.student_grade_matrix.clear()
+        self._render_student_matrix()
         self._on_student_selected()
-
-        if self._viewmodel.rubric_definition is not None:
-            rubric = self._viewmodel.rubric_definition
-
-            self.student_grade_matrix.display(
-                self._viewmodel.human_grades,
-                rubric,
-                proxy_scores_by_student=(
-                    self._proxy_scores_by_student
-                    if self._viewmodel.resolve_mapping_name() is not None
-                    and self._viewmodel.proxy_calculation_error is None
-                    else None
-                ),
-            )
-
-            if self._viewmodel.corrections:
-                for assessment in self._viewmodel.human_grades:
-                    self.student_grade_matrix.update_corrected_row(
-                        assessment,
-                        rubric,
-                        self._viewmodel.corrections,
-                    )
-
-    def _render_autograder_zips(self) -> None:
-        self.autograder_zip_combo.blockSignals(True)
-        self.autograder_zip_combo.clear()
-
-        if self._viewmodel.autograder_zip_error:
-            placeholder = "Could not load autograder ZIPs"
-        elif not self._viewmodel.available_autograder_zips:
-            placeholder = "No autograder ZIPs available"
-        else:
-            placeholder = "Select an autograder ZIP"
-
-        self.autograder_zip_combo.addItem(placeholder, None)
-
-        for zip_path in self._viewmodel.available_autograder_zips:
-            self.autograder_zip_combo.addItem(zip_path.name, zip_path)
-
-        selected_zip = self._viewmodel.selected_autograder_zip
-
-        if selected_zip is not None:
-            index = self.autograder_zip_combo.findData(selected_zip)
-            if index >= 0:
-                self.autograder_zip_combo.setCurrentIndex(index)
-
-        self.autograder_zip_combo.setEnabled(
-            self._viewmodel.selected_assignment is not None
-            and bool(self._viewmodel.available_autograder_zips)
-            and self._viewmodel.autograder_zip_error is None
-        )
-
-        self.autograder_zip_combo.blockSignals(False)
-
-    def _on_autograder_zip_changed(self, index: int) -> None:
-        zip_path = self.autograder_zip_combo.itemData(index)
-        self._viewmodel.select_autograder_zip(zip_path)
 
     def _on_criterion_selected(self, index: int) -> None:
         self.human_panel.select_criterion(index)
@@ -348,11 +308,30 @@ class InspectGradesTab(ScrollableTab):
 
             proxy_scores = self._proxy_scores_by_student.get(int(student_id))
 
-            self.proxy_panel.display_criteria(rubric, proxy_scores)
+            human_scores = {score.criterion_id: score.points for score in assessment.criteria}
+
+            for criterion in rubric.criteria:
+                correction = self._viewmodel.get_correction(
+                    int(student_id),
+                    criterion.id,
+                )
+
+                if correction is not None:
+                    human_scores[criterion.id] = correction
+
+            self.proxy_panel.display_criteria(
+                rubric,
+                proxy_scores,
+                comparison_scores=human_scores,
+            )
 
             if proxy_scores is None:
-                self.proxy_panel.total_label.setText("Total: — (proxy grades unavailable)")
+                self.proxy_panel.total_label.setText("Total: —")
+                self.proxy_panel.total_label.setToolTip(
+                    "Proxy grades are unavailable for this student."
+                )
             else:
+                self.proxy_panel.total_label.setToolTip("")
                 proxy_total = sum(proxy_scores.values())
 
                 is_partial = any(criterion.id not in proxy_scores for criterion in rubric.criteria)
@@ -397,7 +376,13 @@ class InspectGradesTab(ScrollableTab):
 
         total = sum(score for score in scores.values() if score is not None)
 
-        self.human_panel.display_criteria(rubric, scores)
+        proxy_scores = self._proxy_scores_by_student.get(student_id)
+
+        self.human_panel.display_criteria(
+            rubric,
+            scores,
+            comparison_scores=proxy_scores,
+        )
 
         label = f"Total: {total:g} / {rubric.points_possible:g}"
 
@@ -490,6 +475,42 @@ class InspectGradesTab(ScrollableTab):
             )
 
         self._refresh_corrected_human_panel(student_id)
+
+        human_scores = {score.criterion_id: score.points for score in assessment.criteria}
+
+        for criterion in rubric.criteria:
+            correction = self._viewmodel.get_correction(
+                student_id,
+                criterion.id,
+            )
+
+            if correction is not None:
+                human_scores[criterion.id] = correction
+
+        proxy_scores = self._proxy_scores_by_student.get(student_id)
+
+        self.proxy_panel.display_criteria(
+            rubric,
+            proxy_scores,
+            comparison_scores=human_scores,
+        )
+
+        if self._selected_criterion_index is not None:
+            self.proxy_panel.select_criterion(self._selected_criterion_index)
+
+        if proxy_scores is None:
+            self.proxy_panel.total_label.setText("Total: —")
+            self.proxy_panel.total_label.setToolTip(
+                "Proxy grades are unavailable for this student."
+            )
+        else:
+            self.proxy_panel.total_label.setToolTip("")
+            proxy_total = sum(proxy_scores.values())
+            is_partial = any(criterion.id not in proxy_scores for criterion in rubric.criteria)
+            partial_label = " (partial)" if is_partial else ""
+            self.proxy_panel.total_label.setText(
+                f"Total: {proxy_total:g} / {rubric.points_possible:g}{partial_label}"
+            )
 
         self.student_grade_matrix.update_corrected_row(
             assessment,

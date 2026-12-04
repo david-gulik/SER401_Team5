@@ -169,114 +169,6 @@ def test_selecting_assignment_populates_student_matrix(qapp, theme, monkeypatch)
     tab.deleteLater()
 
 
-def test_autograder_zip_dropdown_selection(qapp, theme, tmp_path, monkeypatch):
-    autograder_dir = tmp_path / "autograders" / "ser222"
-    autograder_dir.mkdir(parents=True)
-
-    first_zip = autograder_dir / "autograder_v1.zip"
-    second_zip = autograder_dir / "autograder_v2.zip"
-
-    first_zip.touch()
-    second_zip.touch()
-
-    monkeypatch.setattr(
-        Workspace,
-        "course_autograders_dir",
-        lambda self, key: autograder_dir,
-    )
-
-    tab, vm = _tab(theme)
-
-    assert not tab.autograder_zip_combo.isEnabled()
-
-    tab.set_course(COURSE)
-
-    assert tab.autograder_zip_combo.count() == 3
-    assert not tab.autograder_zip_combo.isEnabled()
-
-    tab.assignment_combo.setCurrentIndex(2)
-
-    assert tab.autograder_zip_combo.isEnabled()
-
-    tab.autograder_zip_combo.setCurrentIndex(1)
-
-    assert vm.selected_autograder_zip == first_zip
-
-    tab.assignment_combo.setCurrentIndex(1)
-
-    assert vm.selected_autograder_zip is None
-    assert tab.autograder_zip_combo.currentIndex() == 0
-    assert tab.autograder_zip_combo.isEnabled()
-
-    tab.autograder_zip_combo.setCurrentIndex(2)
-
-    assert vm.selected_autograder_zip == second_zip
-
-    tab.set_course(None)
-
-    assert vm.selected_autograder_zip is None
-    assert vm.available_autograder_zips == ()
-    assert not tab.autograder_zip_combo.isEnabled()
-
-    tab.deleteLater()
-
-
-def test_autograder_zip_dropdown_handles_no_files(qapp, theme, tmp_path, monkeypatch):
-    monkeypatch.setattr(
-        Workspace,
-        "course_autograders_dir",
-        lambda self, key: tmp_path / "autograders" / "ser222",
-    )
-
-    tab, vm = _tab(theme)
-
-    tab.set_course(COURSE)
-    tab.assignment_combo.setCurrentIndex(2)
-
-    assert vm.available_autograder_zips == ()
-    assert vm.selected_autograder_zip is None
-
-    assert tab.autograder_zip_combo.count() == 1
-    assert tab.autograder_zip_combo.currentText() == "No autograder ZIPs available"
-    assert not tab.autograder_zip_combo.isEnabled()
-
-    assert len(vm.human_grades) == 2
-    assert len(vm.proxy_grades) == 2
-
-    tab.deleteLater()
-
-
-def test_refresh_resets_autograder_zip_selection(qapp, theme, tmp_path, monkeypatch):
-    autograder_dir = tmp_path / "autograders" / "ser222"
-    autograder_dir.mkdir(parents=True)
-
-    zip_path = autograder_dir / "autograder_v1.zip"
-    zip_path.touch()
-
-    monkeypatch.setattr(
-        Workspace,
-        "course_autograders_dir",
-        lambda self, key: autograder_dir,
-    )
-
-    tab, vm = _tab(theme)
-    tab.set_course(COURSE)
-    tab.assignment_combo.setCurrentIndex(2)
-
-    tab.autograder_zip_combo.setCurrentIndex(1)
-
-    assert vm.selected_autograder_zip == zip_path
-
-    tab.refresh_button.click()
-
-    assert vm.selected_assignment == vm.assignments[1]
-    assert vm.selected_autograder_zip is None
-    assert tab.autograder_zip_combo.currentIndex() == 0
-    assert tab.autograder_zip_combo.isEnabled()
-
-    tab.deleteLater()
-
-
 def test_selecting_student_updates_grade_comparison(qapp, theme):
     tab, vm = _tab(theme)
     tab.set_course(COURSE)
@@ -290,8 +182,8 @@ def test_selecting_student_updates_grade_comparison(qapp, theme):
     first_row = tab.human_panel.criteria_layout.itemAt(0).widget()
     second_row = tab.human_panel.criteria_layout.itemAt(1).widget()
 
-    assert first_row.layout().itemAt(1).widget().text() == "4 / 4"
-    assert second_row.layout().itemAt(1).widget().text() == "2 / 2"
+    assert first_row.layout().itemAt(2).widget().text() == "4 / 4"
+    assert second_row.layout().itemAt(2).widget().text() == "2 / 2"
 
     tab.student_grade_matrix.table.selectRow(1)
 
@@ -301,14 +193,14 @@ def test_selecting_student_updates_grade_comparison(qapp, theme):
     first_row = tab.human_panel.criteria_layout.itemAt(0).widget()
     second_row = tab.human_panel.criteria_layout.itemAt(1).widget()
 
-    assert first_row.layout().itemAt(1).widget().text() == "3 / 4"
-    assert second_row.layout().itemAt(1).widget().text() == "1 / 2"
+    assert first_row.layout().itemAt(2).widget().text() == "3 / 4"
+    assert second_row.layout().itemAt(2).widget().text() == "1 / 2"
 
     proxy_first = tab.proxy_panel.criteria_layout.itemAt(0).widget()
     proxy_second = tab.proxy_panel.criteria_layout.itemAt(1).widget()
 
-    assert proxy_first.layout().itemAt(1).widget().text() == "—"
-    assert proxy_second.layout().itemAt(1).widget().text() == "—"
+    assert proxy_first.layout().itemAt(2).widget().text() == "—"
+    assert proxy_second.layout().itemAt(2).widget().text() == "—"
 
     tab.deleteLater()
 
@@ -551,7 +443,7 @@ def test_correction_updates_human_panel_and_total(qapp, theme):
 
     corrected_card = tab.human_panel.criteria_layout.itemAt(1).widget()
 
-    assert corrected_card.layout().itemAt(1).widget().text() == "2 / 2"
+    assert corrected_card.layout().itemAt(2).widget().text() == "2 / 2"
     assert corrected_card.property("selected") == "true"
 
     assessment = next(a for a in vm.human_grades if a.student_id == 100002)
@@ -616,7 +508,7 @@ def test_switching_students_preserves_corrected_grades(qapp, theme):
 
     corrected_card = tab.human_panel.criteria_layout.itemAt(1).widget()
 
-    assert corrected_card.layout().itemAt(1).widget().text() == "2 / 2"
+    assert corrected_card.layout().itemAt(2).widget().text() == "2 / 2"
 
     tab.human_panel.criterion_selected.emit(1)
 
@@ -878,6 +770,59 @@ def test_correction_error_resets_when_switching_assignments(qapp, theme, monkeyp
     tab.deleteLater()
 
 
+def test_automatic_proxy_mapping_updates_grade_matrix(qapp, theme, monkeypatch):
+    tab, vm = _tab(theme)
+    tab.set_course(COURSE)
+
+    assignment = vm.assignments[1]
+    mapping_name = (
+        f"{COURSE.key.subject.lower()}{COURSE.key.catalog_number}_m{assignment.module_number}"
+    )
+
+    monkeypatch.setitem(MAPPINGS, mapping_name, object())
+
+    calculation_calls = []
+
+    def fake_calculated_proxy_scores(self):
+        calculation_calls.append(self.resolve_mapping_name())
+
+        if self.resolve_mapping_name() == mapping_name:
+            return {
+                100002: {
+                    "crit_1": 3.0,
+                    "crit_2": 2.0,
+                }
+            }
+
+        return {}
+
+    monkeypatch.setattr(
+        InspectGradesViewModel,
+        "calculated_proxy_scores",
+        fake_calculated_proxy_scores,
+    )
+
+    tab.assignment_combo.setCurrentIndex(2)
+
+    assert vm.resolve_mapping_name() == mapping_name
+    assert calculation_calls[-1] == mapping_name
+
+    assert tab._proxy_scores_by_student == {
+        100002: {
+            "crit_1": 3.0,
+            "crit_2": 2.0,
+        }
+    }
+
+    matrix = tab.student_grade_matrix.table
+
+    assert matrix.item(1, 1).text() == "4"
+    assert matrix.item(1, 2).text() == "5"
+    assert matrix.item(1, 3).text() == "-1"
+
+    tab.deleteLater()
+
+
 def test_calculated_proxy_scores_populate_student_matrix(qapp, theme, monkeypatch):
     monkeypatch.setattr(
         InspectGradesViewModel,
@@ -1054,12 +999,13 @@ def test_selected_student_displays_calculated_proxy_grades(qapp, theme, monkeypa
     first_criterion = tab.proxy_panel.criteria_layout.itemAt(0).widget()
     second_criterion = tab.proxy_panel.criteria_layout.itemAt(1).widget()
 
-    assert first_criterion.layout().itemAt(1).widget().text() == "3 / 4"
-    assert second_criterion.layout().itemAt(1).widget().text() == "2 / 2"
+    assert first_criterion.layout().itemAt(2).widget().text() == "3 / 4"
+    assert second_criterion.layout().itemAt(2).widget().text() == "2 / 2"
 
     tab.student_grade_matrix.table.selectRow(0)
 
-    assert tab.proxy_panel.total_label.text() == ("Total: — (proxy grades unavailable)")
+    assert tab.proxy_panel.total_label.text() == "Total: —"
+    assert tab.proxy_panel.total_label.toolTip() == "Proxy grades are unavailable for this student."
 
     tab.deleteLater()
 
