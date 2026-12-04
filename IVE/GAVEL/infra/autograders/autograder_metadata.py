@@ -44,8 +44,12 @@ def load_autograder(folder: Path) -> AutograderInfo:
         with open(metadata_file, encoding="utf-8") as f:
             data = json.load(f)
     except JSONDecodeError:
+        data = None
+    if not isinstance(data, dict):
+        # A damaged file starts over as never run rather than failing every load.
+        data = dict(DEFAULT_METADATA)
         with open(metadata_file, "w", encoding="utf-8") as f:
-            json.dump(DEFAULT_METADATA, f, indent=4)
+            json.dump(data, f, indent=4)
 
     autograder = AutograderInfo(
         path=folder,
@@ -72,8 +76,12 @@ def save_autograder_metadata(autograder: AutograderInfo) -> None:
         "last_run": (autograder.last_run.isoformat() if autograder.last_run else None),
     }
 
-    with open(metadata_file, "w", encoding="utf-8") as f:
+    # Written beside the file and then swapped in, so a failed write never
+    # leaves a half-written metadata.json behind.
+    temp_file = metadata_file.with_name(metadata_file.name + ".tmp")
+    with open(temp_file, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=4)
+    temp_file.replace(metadata_file)
 
 
 def load_metadata(autograder: AutograderInfo) -> None:
