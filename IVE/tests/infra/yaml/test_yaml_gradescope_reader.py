@@ -31,6 +31,23 @@ class TestYamlGradescopeReader:
         assert len(first.tests) > 0
 
 
+def test_a_group_submission_keeps_every_member(reader: YamlGradescopeReader, tmp_path: Path):
+    path = tmp_path / "group.yml"
+    path.write_text(
+        "submission_1:\n"
+        "  :created_at: 2026-01-01 00:00:00\n"
+        "  :submitters:\n"
+        "    - {':sid': '1', ':email': 'a@x.edu', ':name': 'A'}\n"
+        "    - {':sid': '2', ':email': 'b@x.edu', ':name': 'B'}\n",
+        encoding="utf-8",
+    )
+
+    (submission,) = reader.read(path)
+
+    assert submission.submitter.sid == "1"
+    assert [member.sid for member in submission.co_submitters] == ["2"]
+
+
 def test_a_submission_with_no_tests_reads_as_having_an_empty_test_list(
     reader: YamlGradescopeReader, tmp_path: Path
 ) -> None:

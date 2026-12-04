@@ -392,6 +392,68 @@ class TestFullPipeline:
         assert "// remove me" not in cleaned
         assert "class Main" in cleaned
 
+    def test_a_group_submission_needs_every_member_to_consent(
+        self,
+        use_case,
+        tmp_path: Path,
+    ):
+        original = tmp_path / "original"
+        original.mkdir(parents=True)
+        (original / "consent_form.csv").write_text(
+            "id,sis_id,name,attempt,leave blank if your name is correct,Do you consent\n"
+            "100001,9999999999,Test Student,1,Test Student,True\n"
+            "100003,7777777777,Pair Student,1,Pair Student,True\n",
+            encoding="utf-8",
+        )
+        extracted = original / "gradescope_submissions" / "m1" / "extracted" / "export"
+        extracted.mkdir(parents=True)
+        # submission_1 pairs two consenting students; submission_2 pairs a
+        # consenting student with one who never consented.
+        (extracted / "submission_metadata.yml").write_text(
+            """
+submission_1:
+  :submitters:
+    - :sid: "9999999999"
+      :email: "test@example.com"
+      :name: "Test Student"
+    - :sid: "7777777777"
+      :email: "pair@example.com"
+      :name: "Pair Student"
+  :created_at: 2026-10-07 12:00:00
+  :results:
+    tests: []
+submission_2:
+  :submitters:
+    - :sid: "9999999999"
+      :email: "test@example.com"
+      :name: "Test Student"
+    - :sid: "8888888888"
+      :email: "other@example.com"
+      :name: "Other Student"
+  :created_at: 2026-10-07 12:00:00
+  :results:
+    tests: []
+""".strip(),
+            encoding="utf-8",
+        )
+        for key in ("submission_1", "submission_2"):
+            (extracted / key).mkdir()
+            (extracted / key / "Main.java").write_text("class Main {}\n", encoding="utf-8")
+
+        result = use_case.execute(AnonymizeCourseDatasetRequest(snapshot_dir=tmp_path, seed=42))
+
+        assert not result.failures
+        module = tmp_path / "anonymized" / "gradescope_submissions" / "m1"
+        assert (module / "submission_1" / "Main.java").exists()
+        assert not (module / "submission_2").exists()
+        metadata = (module / "submission_metadata.yml").read_text(encoding="utf-8")
+        assert "submission_2" not in metadata
+        for private in ("9999999999", "7777777777", "8888888888", "Student", "example.com"):
+            assert private not in metadata
+        kept = YamlGradescopeReader().read(module / "submission_metadata.yml")
+        assert [s.submission_key for s in kept] == ["submission_1"]
+        assert len(kept[0].co_submitters) == 1
+
     def test_anonymized_submitter_matches_their_gradebook_row_and_roster_entry(
         self,
         use_case,
@@ -633,6 +695,24 @@ class TestReplaceExisting:
 
         assert not stale.exists()
         assert (tmp_path / "anonymized" / "consent_form.csv").exists()
+
+    def test_replace_existing_keeps_autograder_results(self, use_case, tmp_path: Path):
+        write_consent_form(tmp_path)
+        anonymized = tmp_path / "anonymized"
+        evaluation = anonymized / "evaluations" / "m1" / "run_a" / "submission_1.json"
+        report = anonymized / "reports" / "run_a_vs_run_b" / "summary.txt"
+        stale = anonymized / "gradescope_submissions" / "m1" / "submission_2" / "Main.java"
+        for path in (evaluation, report, stale):
+            path.parent.mkdir(parents=True)
+            path.write_text("x", encoding="utf-8")
+
+        use_case.execute(
+            AnonymizeCourseDatasetRequest(snapshot_dir=tmp_path, seed=42, replace_existing=True)
+        )
+
+        assert evaluation.exists()
+        assert report.exists()
+        assert not stale.exists()
 
     def test_missing_consent_form_leaves_anonymized_untouched(self, use_case, tmp_path: Path):
         (tmp_path / "original").mkdir()

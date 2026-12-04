@@ -28,3 +28,5 @@ class GradescopeSubmission:
     created_at: datetime
     tests: list[GradescopeTestScore]
     output: str | None = None
+    # The other members of a group submission, after ``submitter``.
+    co_submitters: tuple[GradescopeSubmitter, ...] = ()
