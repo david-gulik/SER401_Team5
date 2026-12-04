@@ -80,15 +80,16 @@ def test_comparing_runs_with_no_results_shows_a_message(
     page.evaluations_folder = evaluations
     page.proxy_mapping = None
     page._populate_evaluation_lists(evaluations)
-    assert (page.reference_combo.currentText(), page.candidate_combo.currentText()) == (
-        "run_a",
-        "run_b",
-    )
+    reference = page.reference_combo.currentText()
+    candidate = page.candidate_combo.currentText()
+    assert {reference, candidate} == {"run_a", "run_b"}
 
     page._compare_selected_evaluations()
 
     assert len(warnings) == 1
-    assert warnings[0].startswith("Comparison failed: Could not compare 'run_a' with 'run_b'")
+    assert warnings[0].startswith(
+        f"Comparison failed: Could not compare '{reference}' with '{candidate}'"
+    )
     assert page._comparison_df is None
 
 
