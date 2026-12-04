@@ -85,7 +85,7 @@ class LocalAutograderRunner(AutograderRunner):
             if log_path.is_file():
                 output = self._tail(log_path.read_text(encoding="utf-8", errors="replace"))
             try:
-                tests = _read_results(output_dir / f"{stem}.json")
+                tests, message = _read_results(output_dir / f"{stem}.json")
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 return self._crashed(started, output, f"Results could not be read: {exc}")
 
@@ -94,6 +94,7 @@ class LocalAutograderRunner(AutograderRunner):
                 duration_seconds=time.perf_counter() - started,
                 tests=tests,
                 output_tail=output,
+                message=message,
             )
         finally:
             _remove_worker(str(output_dir))
@@ -111,11 +112,22 @@ class LocalAutograderRunner(AutograderRunner):
         )
 
 
-def _read_results(path: Path) -> tuple[GradescopeTestScore, ...]:
+def _read_results(path: Path) -> tuple[tuple[GradescopeTestScore, ...], str | None]:
+    """The score of every test in a results file, and its message when it has no tests.
+
+    A results file may give a score and no tests. Gradescope accepts that, and
+    it is what an autograder writes when it turns a submission away before
+    testing it. A file with neither tests nor a score is not an evaluation.
+    """
     data = json.loads(path.read_text(encoding="utf-8"))
     tests = data.get("tests") if isinstance(data, dict) else None
     if not isinstance(tests, list):
-        raise ValueError("no tests list")
+        score = data.get("score") if isinstance(data, dict) else None
+        if isinstance(score, bool) or not isinstance(score, (int, float)):
+            raise ValueError("no tests list")
+        tests = []
+    if not tests:
+        return (), str(data.get("output") or "").strip() or None
     scores = []
     for entry in tests:
         max_score = entry.get("max_score")
@@ -127,7 +139,7 @@ def _read_results(path: Path) -> tuple[GradescopeTestScore, ...]:
                 number=entry.get("number"),
             )
         )
-    return tuple(scores)
+    return tuple(scores), None
 
 
 def _as_text(output: str | bytes | None) -> str:

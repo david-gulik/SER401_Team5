@@ -162,7 +162,10 @@ def _record(submission: str, run: int, outcome: AutograderRunOutcome) -> Executi
         duration_seconds=outcome.duration_seconds,
         scores=tuple(outcome.tests) if outcome.completed else (),
         error=outcome.error,
-        output_tail="" if outcome.completed else outcome.output_tail,
+        # What a tested run printed is dropped to keep the report small. A run
+        # that tested nothing keeps it, as the only account of why.
+        output_tail="" if outcome.completed and outcome.tests else outcome.output_tail,
+        message=outcome.message if outcome.completed else None,
     )
 
 
@@ -311,10 +314,15 @@ def _item(
     built_from: tuple[str, ...] = (),
     number: str | None = None,
 ) -> ItemStability:
+    # A submission the autograder never tested has no part in any item.
     entries = [
-        _submission_item(submission, [(e.run, value_of(e)) for e in records])
+        _submission_item(
+            submission,
+            [(e.run, value_of(e)) for e in records],
+            frozenset(e.run for e in records if e.untested),
+        )
         for submission, records in by_submission.items()
-        if records
+        if records and not _never_tested(records)
     ]
     # Submissions whose completed runs disagreed, lowest agreement first. A
     # submission that never completed is reported with the broken submissions.
@@ -341,11 +349,27 @@ def _item(
     )
 
 
-def _submission_item(submission: str, values: list[tuple[int, _Value]]) -> SubmissionItemStability:
-    groups: dict[tuple[float | None, float | None], list[int]] = {}
-    outputs: dict[tuple[float | None, float | None], str | None] = {}
+def _never_tested(records: list[ExecutionRecord]) -> bool:
+    """True when the autograder completed at least once and tested nothing every time."""
+    completed = [e for e in records if e.completed]
+    return bool(completed) and all(e.untested for e in completed)
+
+
+def _submission_item(
+    submission: str,
+    values: list[tuple[int, _Value]],
+    untested: frozenset[int] = frozenset(),
+) -> SubmissionItemStability:
+    """``untested`` holds the runs that completed without testing the submission."""
+    # The third part of a key keeps the untested runs apart from the runs that
+    # timed out or crashed; neither kind has a result.
+    groups: dict[tuple[float | None, float | None, bool], list[int]] = {}
+    outputs: dict[tuple[float | None, float | None, bool], str | None] = {}
     for run, value in values:
-        key = (None, None) if value is None else (value[0], value[1])
+        if value is None:
+            key = (None, None, run in untested)
+        else:
+            key = (value[0], value[1], False)
         groups.setdefault(key, []).append(run)
         if value is not None:
             outputs.setdefault(key, value[2])
@@ -359,9 +383,11 @@ def _submission_item(submission: str, values: list[tuple[int, _Value]]) -> Submi
     results.sort(key=lambda r: (r.score is None, -len(r.runs), r.runs[0]))
 
     with_result = [r for r in results if r.score is not None]
+    turned_away = any(key[2] for key in groups)
     if not with_result:
         state = StabilityState.BROKE
-    elif len(with_result) > 1:
+    elif len(with_result) > 1 or turned_away:
+        # Tested on some runs and not on others is a different result too.
         state = StabilityState.CHANGED
     else:
         state = StabilityState.PASS

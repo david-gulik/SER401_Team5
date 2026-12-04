@@ -47,7 +47,12 @@ from GAVEL.app.dtos.stability import (
 from GAVEL.app.usecases.check_stability import mapping_points_possible, proxy_totals
 from GAVEL.app.usecases.proxy_grade.mappings.registry import MAPPINGS
 from GAVEL.pages.stability_check.agreement_bar import AgreementCell
-from GAVEL.pages.stability_check.run_output_dialog import RunOutputDialog, run_output_text
+from GAVEL.pages.stability_check.run_output_dialog import (
+    RunOutputDialog,
+    no_result_note,
+    run_output_text,
+    untested_text,
+)
 from GAVEL.pages.stability_check.submission_detail_dialog import SubmissionDetailDialog
 from GAVEL.theme.context import ThemeContext
 from GAVEL.ui_components.layout import set_spacing
@@ -154,9 +159,11 @@ FOOTNOTE = (
     "Broke: the autograder timed out or crashed on at least one run. Changed: the same "
     "submission scored differently on different runs. Stable: the same result on every "
     "completed run for every submission. Runs agreed counts every execution that matched the "
-    "submission's usual result for that item; a run with no result counts against it. Points "
-    "come from the assignment's proxy mapping. Double-click or right-click a run for everything "
-    "the autograder printed."
+    "submission's usual result for that item; a run with no result counts against it. A "
+    "submission the autograder turned away without testing it, for example because a required "
+    "file is missing, is left out of the tests and shown as not tested under By submission. "
+    "Points come from the assignment's proxy mapping. Double-click or right-click a run for "
+    "everything the autograder printed."
 )
 
 
@@ -612,7 +619,7 @@ class ResultsView(QWidget):
         usual: bool,
     ) -> None:
         if result.score is None:
-            note = "no result: timed out or crashed"
+            note = no_result_note(self._executions.get((submission, run)) for run in result.runs)
         elif usual:
             note = "usual result"
         else:
@@ -735,13 +742,7 @@ class ResultsView(QWidget):
         self.tree.setItemWidget(
             item,
             2,
-            AgreementCell(
-                self._theme,
-                row.agreed,
-                row.changed,
-                row.broke,
-                f"{round(row.agreement * 100)}% · {row.agreed}/{row.total}",
-            ),
+            AgreementCell(self._theme, row.agreed, row.changed, row.broke, row.agreement_text),
         )
         for test, entry in row.affected:
             test_row = QTreeWidgetItem([test.label, "", "", _results_seen(entry)])
@@ -752,13 +753,27 @@ class ResultsView(QWidget):
             self.tree.setItemWidget(test_row, 2, self._cell_for(entry))
             self._add_action(test_row, "All runs", "all-runs", (test, entry))
             self._add_action(test_row, "In test view", "in-test-view", test.name)
-        if row.broke:
+        if row.broke and row.broke_text:
             broke_row = QTreeWidgetItem([f"Runs with no result · {row.broke_text}"])
             broke_row.setFirstColumnSpanned(True)
             broke_row.setData(0, _KIND, "note")
             broke_row.setForeground(0, self._brush("status_critical"))
             item.addChild(broke_row)
             self._add_broken_runs(broke_row, row.name)
+        if row.untested_runs:
+            untested_row = QTreeWidgetItem(
+                [f"Runs with no test results · not tested ×{len(row.untested_runs)}"]
+            )
+            untested_row.setFirstColumnSpanned(True)
+            untested_row.setData(0, _KIND, "note")
+            untested_row.setForeground(0, self._brush("text_secondary"))
+            item.addChild(untested_row)
+            self._add_runs(
+                untested_row,
+                row.name,
+                row.untested_runs,
+                lambda run: self._run_text(row.name, run, None),
+            )
         self._add_action(item, "Open submission folder", "open-folder", row.name)
         self._add_action(item, "View in Inspect Grades", "inspect", row.name)
 
@@ -836,6 +851,8 @@ class ResultsView(QWidget):
         if not execution.completed:
             status = execution.status.value.replace("_", " ")
             return f"{status} · {execution.error}" if execution.error else status
+        if execution.untested:
+            return f"{execution.duration_seconds:.1f} s · {untested_text(execution)}"
         text = f"{execution.duration_seconds:.1f} s"
         if item_name is not None:
             output = next((s.output for s in execution.scores if s.name == item_name), None)
@@ -859,6 +876,7 @@ class _SubmissionRow:
         changed: int,
         broke: int,
         broke_text: str,
+        untested_runs: tuple[int, ...] = (),
     ) -> None:
         self.name = name
         self.state = state
@@ -867,6 +885,8 @@ class _SubmissionRow:
         self.changed = changed
         self.broke = broke
         self.broke_text = broke_text
+        # Runs the autograder completed without testing the submission.
+        self.untested_runs = untested_runs
 
     @property
     def total(self) -> int:
@@ -875,6 +895,12 @@ class _SubmissionRow:
     @property
     def agreement(self) -> float:
         return self.agreed / self.total if self.total else 0.0
+
+    @property
+    def agreement_text(self) -> str:
+        if not self.total and self.untested_runs:
+            return "not tested"
+        return f"{round(self.agreement * 100)}% · {self.agreed}/{self.total}"
 
     @classmethod
     def of(cls, report: StabilityReport, submission: SubmissionStability) -> _SubmissionRow:
@@ -885,10 +911,16 @@ class _SubmissionRow:
             if entry.submission == submission.name
         ]
         tests = len(report.tests)
+        untested_runs = report.untested_runs(submission.name)
+        tested = submission.runs_completed - len(untested_runs)
+        # A submission the autograder never tested takes no part in any test, so
+        # its untested runs count nowhere. Once it was tested on some run, the
+        # runs that were not are runs with no result.
+        no_result = submission.runs_broke + (len(untested_runs) if tested else 0)
         agreed = sum(entry.runs_agreed for _, entry in affected)
-        agreed += (tests - len(affected)) * submission.runs_completed
-        broke = submission.runs_broke * tests
-        total = submission.runs_total * tests
+        agreed += (tests - len(affected)) * tested
+        broke = no_result * tests
+        total = (tested + no_result) * tests
         parts = []
         if submission.runs_timed_out:
             parts.append(f"timed out ×{submission.runs_timed_out}")
@@ -908,6 +940,7 @@ class _SubmissionRow:
             total - agreed - broke,
             broke,
             " · ".join(parts),
+            untested_runs,
         )
 
 
@@ -925,8 +958,13 @@ def _headline(report: StabilityReport) -> str:
             f"{broke} submission{'' if broke == 1 else 's'} timed out or crashed on some runs"
         )
     if not parts:
-        return "Every test gave the same result on every run."
-    return ", and ".join(parts).capitalize() + "."
+        text = "Every test gave the same result on every run."
+    else:
+        text = ", and ".join(parts).capitalize() + "."
+    untested = len(report.untested_submissions)
+    if untested:
+        text += f" The autograder did not test {untested} submission{'' if untested == 1 else 's'}."
+    return text
 
 
 def _meta(report: StabilityReport) -> str:

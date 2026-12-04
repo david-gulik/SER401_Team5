@@ -121,6 +121,50 @@ def test_an_autograder_that_writes_no_results_is_crashed(runner, submission, tmp
     assert outcome.error == "main.py exited with status 0: no error output"
 
 
+def _autograder_that_writes(tmp_path: Path, results: dict) -> Path:
+    """An autograder that prints one line and writes ``results`` as its results file."""
+    autograder = tmp_path / "writes_results"
+    autograder.mkdir()
+    (autograder / "config.json").write_text(
+        json.dumps({"project_location": "source/", "files_required": ["answer.txt"]}),
+        encoding="utf-8",
+    )
+    (autograder / "main.py").write_text(
+        "import json\n"
+        "from pathlib import Path\n"
+        "print('checking the required files')\n"
+        "Path('results').mkdir(exist_ok=True)\n"
+        f"Path('results/results.json').write_text(json.dumps({results!r}), encoding='utf-8')\n",
+        encoding="utf-8",
+    )
+    return autograder
+
+
+def test_a_score_without_tests_is_a_completed_run_with_its_message(runner, submission, tmp_path):
+    autograder = _autograder_that_writes(
+        tmp_path,
+        {"score": 0.0, "output": "Error: Cannot find required file(s): ['Scheduler.c']"},
+    )
+
+    outcome = runner.run(submission, autograder, timeout_seconds=60)
+
+    assert outcome.status is AutograderRunStatus.COMPLETED
+    assert outcome.tests == ()
+    assert outcome.message == "Error: Cannot find required file(s): ['Scheduler.c']"
+    assert outcome.error is None
+    assert "checking the required files" in outcome.output_tail
+
+
+def test_results_with_neither_tests_nor_a_score_are_crashed(runner, submission, tmp_path):
+    autograder = _autograder_that_writes(tmp_path, {"output": "nothing was graded"})
+
+    outcome = runner.run(submission, autograder, timeout_seconds=60)
+
+    assert outcome.status is AutograderRunStatus.CRASHED
+    assert outcome.error == "Results could not be read: no tests list"
+    assert outcome.message is None
+
+
 def test_an_autograder_without_a_config_is_crashed(runner, submission, tmp_path):
     autograder = tmp_path / "bare"
     autograder.mkdir()

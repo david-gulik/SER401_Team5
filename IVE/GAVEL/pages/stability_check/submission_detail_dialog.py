@@ -20,7 +20,12 @@ from PyQt6.QtWidgets import (
 )
 
 from GAVEL.app.dtos.stability import ExecutionRecord, StabilityReport, SubmissionItemStability
-from GAVEL.pages.stability_check.run_output_dialog import RunOutputDialog, run_output_text
+from GAVEL.pages.stability_check.run_output_dialog import (
+    RunOutputDialog,
+    no_result_note,
+    run_output_text,
+    untested_text,
+)
 from GAVEL.theme.context import ThemeContext
 from GAVEL.ui_components.layout import set_spacing
 
@@ -78,7 +83,7 @@ class SubmissionDetailDialog(QDialog):
         self.tree.customContextMenuRequested.connect(self._on_context_menu)
         for index, result in enumerate(entry.results):
             if result.score is None:
-                label = "no result: timed out or crashed"
+                label = no_result_note(executions.get(run) for run in result.runs)
             elif index == 0:
                 label = f"{_points(result.score, result.max_score)} · usual result"
             else:
@@ -185,5 +190,7 @@ def _run_row(run: int, execution: ExecutionRecord | None, item_name: str) -> lis
             f"{execution.duration_seconds:.1f} s",
             f"{status} · {execution.error or ''}",
         ]
+    if execution.untested:
+        return [f"Run {run}", f"{execution.duration_seconds:.1f} s", untested_text(execution)]
     output = next((s.output for s in execution.scores if s.name == item_name), None) or ""
     return [f"Run {run}", f"{execution.duration_seconds:.1f} s", output]
