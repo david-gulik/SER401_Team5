@@ -14,12 +14,13 @@ class YamlGradescopeReader(GradescopeReader):
         submissions = []
 
         for submission_key, submission_obj in data.items():
-            submitter_data = submission_obj[":submitters"][0]
-
-            submitter = GradescopeSubmitter(
-                sid=str(submitter_data[":sid"]),
-                email=str(submitter_data[":email"]),
-                name=str(submitter_data[":name"]),
+            submitter, *co_submitters = (
+                GradescopeSubmitter(
+                    sid=str(submitter_data[":sid"]),
+                    email=str(submitter_data[":email"]),
+                    name=str(submitter_data[":name"]),
+                )
+                for submitter_data in submission_obj[":submitters"]
             )
 
             tests = [
@@ -39,6 +40,7 @@ class YamlGradescopeReader(GradescopeReader):
                     created_at=submission_obj[":created_at"],
                     tests=tests,
                     output=submission_obj.get(":results", {}).get("output"),
+                    co_submitters=tuple(co_submitters),
                 )
             )
 

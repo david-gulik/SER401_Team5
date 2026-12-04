@@ -79,6 +79,12 @@ _Ids = tuple[int, ...]
 _IdMap = tuple[tuple[int, int], ...]
 
 
+# Folders the Autograders pages write under anonymized/: autograder results and
+# comparison reports. They take long to rebuild, so replacing the anonymized
+# copy keeps them.
+KEPT_ON_REPLACE = ("evaluations", "reports")
+
+
 @dataclass(frozen=True)
 class AnonymizeCourseDatasetRequest:
     snapshot_dir: Path
@@ -271,7 +277,13 @@ class AnonymizeCourseDatasetUseCase:
         )
 
         if request.replace_existing and output_dir.exists():
-            shutil.rmtree(output_dir)
+            for child in output_dir.iterdir():
+                if child.name in KEPT_ON_REPLACE and child.is_dir():
+                    continue
+                if child.is_dir():
+                    shutil.rmtree(child)
+                else:
+                    child.unlink()
         output_dir.mkdir(parents=True, exist_ok=True)
 
         failures = _FailureLog(original_dir)
@@ -453,6 +465,7 @@ class AnonymizeCourseDatasetUseCase:
                 submissions_dir,
                 consented_ids=roster_consented_ids,
                 id_map=roster_id_map,
+                failures=failures,
             )
 
         if course_folder is not None:
@@ -697,12 +710,15 @@ class AnonymizeCourseDatasetUseCase:
             (output_dir / module_dir.name).mkdir(parents=True, exist_ok=True)
 
             for submission in submissions:
+                group = (submission.submitter, *submission.co_submitters)
                 try:
-                    sis_id = int(submission.submitter.sid)
+                    sis_ids = {int(member.sid) for member in group}
                 except (TypeError, ValueError):
                     continue
 
-                if sis_id not in consented_sis_ids:
+                # A group submission is every member's work, so it is kept
+                # only when all of them consented.
+                if not sis_ids <= consented_sis_ids:
                     continue
 
                 submission_input = extracted_dir / submission.submission_key
@@ -727,6 +743,7 @@ class AnonymizeCourseDatasetUseCase:
         course_folder: Path,
         consented_ids: tuple[int, ...],
         id_map: tuple[tuple[int, int], ...],
+        failures: _FailureLog,
     ):
         original_root = course_folder.parent
         anonymized_root = original_root.parent / "anonymized"
@@ -743,13 +760,16 @@ class AnonymizeCourseDatasetUseCase:
             # Ensure parent directory exists
             output_path.parent.mkdir(parents=True, exist_ok=True)
 
-            self._anonymize_gradescope_yml_use_case.execute(
+            failures.attempt(
+                self._anonymize_gradescope_yml_use_case.execute,
                 AnonymizeGradescopeYMLRequest(
                     input_YML=yml_path,
                     consented_ids=consented_ids,
                     id_map=id_map,
                     output_YML=output_path,
-                )
+                ),
+                inputs=(yml_path,),
+                outputs=(output_path,),
             )
 
 

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from PyQt6.QtSvg import QSvgRenderer
 
-import GAVEL.pages.download.page  # noqa: F401
+import GAVEL.pages.autograders.page  # noqa: F401
 from GAVEL.core.page_registry import PageRegistry
 
 

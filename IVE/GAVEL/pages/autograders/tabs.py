@@ -17,6 +17,7 @@ from PyQt6.QtWidgets import (
     QFormLayout,
     QHBoxLayout,
     QLabel,
+    QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QSizePolicy,
@@ -57,6 +58,8 @@ from GAVEL.infra.autograders.parallel_autograder_client import (
 )
 from GAVEL.ui_components.log_handler import QtLogHandler
 from GAVEL.ui_components.section_card import SectionCard
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -157,16 +160,11 @@ class RunAutogradersTab(ScrollableTab):
 
     def _build_course_label_card(self) -> QWidget:
         card = SectionCard(self._theme, "Selected Course:")
-        self._course_label = QLabel(
-            self._active_course.course.key.folder_name if self._active_course else ""
-        )
+        # Both labels are filled in by _update_course_label, which also covers
+        # having no course selected.
+        self._course_label = QLabel()
         card.add_title_suffix(self._course_label)
-
-        assignments = len(get_assignment_subfolders(self.assignment_folder))
-
-        self._course_assignment_count_label = QLabel(
-            f"{assignments} assignment(s) available for autograding."
-        )
+        self._course_assignment_count_label = QLabel()
         self._active_course.changed.connect(self._update_course_label)
 
         self._update_course_label(self._active_course.course)
@@ -413,9 +411,12 @@ class AATComparisonPage(ScrollableTab):
         )
         self.courses_path = self.root_path / "courses"
         self.autograders_path = self.root_path / "autograders"
-        self.assignment_folder = (
-            self._active_course.course.path / "anonymized" / "gradescope_submissions"
+        # The page is built before the course gate, so there may be no course yet.
+        course = self._active_course.course
+        self.assignment_folder: Path | None = (
+            course.path / "anonymized" / "gradescope_submissions" if course is not None else None
         )
+        self._evaluation_sets: list[str] = []
         self.reference_combo = QComboBox()
         self.reference_combo.currentTextChanged.connect(self._on_reference_changed)
         self.candidate_combo = QComboBox()
@@ -651,6 +652,16 @@ class AATComparisonPage(ScrollableTab):
         if active_course is None:
             return
 
+        try:
+            report_folder = self._write_comparison_report(active_course, threshold)
+        except OSError as exc:
+            log.exception("Could not export the comparison report")
+            QMessageBox.warning(self, "Export failed", f"Could not save the report: {exc}")
+            return
+
+        self._show_toast(f"✓ Export saved to {report_folder.name}!")
+
+    def _write_comparison_report(self, active_course: CourseFolder, threshold: float) -> Path:
         reports_folder = active_course.path / "anonymized" / "reports"
 
         reports_folder.mkdir(
@@ -716,7 +727,7 @@ class AATComparisonPage(ScrollableTab):
             index=False,
         )
 
-        self._show_toast(f"✓ Export saved to {report_folder.name}!")
+        return report_folder
 
     def _show_toast(self, message: str) -> None:
         toast = QLabel(
@@ -1026,24 +1037,36 @@ class AATComparisonPage(ScrollableTab):
         self.reference_evaluation_folder = self.evaluations_folder / reference_name
         self.candidate_evaluation_folder = self.evaluations_folder / candidate_name
 
-        df = compare_evaluations(
-            reference_folder=self.reference_evaluation_folder,
-            candidate_folder=self.candidate_evaluation_folder,
-            reference_name=reference_name,
-            candidate_name=candidate_name,
-            mapping=self.proxy_mapping,
-            # simulate_changes=True,
-        )
+        # Evaluation folders come from earlier runs on disk, which may be empty,
+        # half-written or from a different autograder; any of those is reported
+        # instead of closing the page.
+        try:
+            df = compare_evaluations(
+                reference_folder=self.reference_evaluation_folder,
+                candidate_folder=self.candidate_evaluation_folder,
+                reference_name=reference_name,
+                candidate_name=candidate_name,
+                mapping=self.proxy_mapping,
+                # simulate_changes=True,
+            )
+            self._populate_visualizations(
+                df,
+                reference_name,
+                candidate_name,
+            )
+        except Exception as exc:  # noqa: BLE001 - shown to the user instead of crashing
+            log.exception("Could not compare %s with %s", reference_name, candidate_name)
+            QMessageBox.warning(
+                self,
+                "Comparison failed",
+                f"Could not compare '{reference_name}' with '{candidate_name}': "
+                f"{type(exc).__name__}: {exc}",
+            )
+            return
 
         self._comparison_df = df
         self._reference_name = reference_name
         self._candidate_name = candidate_name
-
-        self._populate_visualizations(
-            df,
-            reference_name,
-            candidate_name,
-        )
 
         self._show_results_page()
 
@@ -1242,7 +1265,10 @@ class AATComparisonPage(ScrollableTab):
         course: CourseFolder | None,
     ) -> None:
         if course is None:
+            self.assignment_folder = None
             self.assignment_combo.clear()
+            self.reference_combo.clear()
+            self.candidate_combo.clear()
             return
 
         self.assignment_folder = course.path / "anonymized" / "gradescope_submissions"

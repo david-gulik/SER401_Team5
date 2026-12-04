@@ -35,6 +35,9 @@ def handle_anonymize_run(ctx: AppContext, args: Namespace) -> int:
         result = use_case.execute(
             AnonymizeCourseDatasetRequest(
                 snapshot_dir=dataset_dir,
+                # Same as the Sanitize page: a re-run starts from a clean
+                # anonymized/, so a student who withdrew consent is removed.
+                replace_existing=True,
             )
         )
     except ValueError as exc:

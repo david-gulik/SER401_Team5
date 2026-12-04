@@ -11,6 +11,7 @@ from GAVEL.app_services import AppServices
 from GAVEL.bootstrap import build_asu_browser, build_canvas_client, build_roster_client
 from GAVEL.core.active_assignment import ActiveAssignment
 from GAVEL.core.active_course import ActiveCourse
+from GAVEL.core.error_hook import install_error_hook
 from GAVEL.core.main_window import MainWindow
 from GAVEL.core.page_registry import PageRegistry
 from GAVEL.pages.analytics.page import AnalyticsPage  # noqa: F401
@@ -44,6 +45,7 @@ def _build_splash() -> QSplashScreen | None:
 
 def main() -> None:
     configure_logging()
+    install_error_hook()
     app = QApplication(sys.argv)
 
     splash = _build_splash()
