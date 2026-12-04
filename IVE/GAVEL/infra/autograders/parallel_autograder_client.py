@@ -115,6 +115,8 @@ def grade_one_submission(
     os.makedirs(worker_src, exist_ok=True)
 
     required_files = config["files_required"]
+    # Files a student may hand in but does not have to, such as a helper class.
+    optional_files = config.get("files_optional", [])
     submission_path = os.path.join(input_folder, filename)
     if os.path.isdir(submission_path):
         # Folder submission
@@ -129,6 +131,13 @@ def grade_one_submission(
                 shutil.copy(src, dst)
             else:
                 log.info(f"  Missing required file: {req} in {filename}")
+
+        # An optional file is copied when the student handed one in. Without
+        # one, whatever the autograder ships in its place is left alone.
+        for optional in optional_files:
+            src = os.path.join(submission_path, optional)
+            if os.path.exists(src):
+                shutil.copy(src, os.path.join(worker_src, optional))
     else:
         if filename.endswith(".java") or filename.endswith(".c"):
             target_file = os.path.join(worker_src, required_files[0])
@@ -144,8 +153,9 @@ def grade_one_submission(
 
             with zipfile.ZipFile(submission_path, "r") as zipf:
                 compressed = zipf.namelist()
-                selected = [x for x in compressed if x in required_files]
-                skipped = [x for x in compressed if x not in required_files]
+                wanted = set(required_files) | set(optional_files)
+                selected = [x for x in compressed if x in wanted]
+                skipped = [x for x in compressed if x not in wanted]
 
                 if skipped:
                     log.info(f"  Skipping {len(skipped)} files in ZIP ({skipped})")

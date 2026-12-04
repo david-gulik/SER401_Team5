@@ -1,4 +1,5 @@
 import json
+import zipfile
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -387,3 +388,122 @@ def test_required_files_backward_compatibility(
         )
 
     assert isinstance(runtime, float)
+
+
+OPTIONAL_FILE_CONFIG = {
+    "project_location": "/autograder/source/src/",
+    "files_required": ["CompletedList.java"],
+    "files_optional": ["DoubleLinearNode.java"],
+}
+
+
+def _maven_that_notes_the_project_files(seen: dict[str, str]):
+    """A stand-in for Maven that records the project folder as it finds it."""
+
+    def run(*args, cwd, **kwargs):
+        for file in (Path(cwd) / "src").iterdir():
+            seen[file.name] = file.read_text()
+        return Mock(returncode=0, stdout=json.dumps({"score": 1}), stderr="")
+
+    return run
+
+
+@patch("GAVEL.infra.autograders.parallel_autograder_client.subprocess.run")
+def test_java_folder_submission_copies_optional_files(mock_run, tmp_path):
+
+    input_dir = tmp_path / "input"
+    output_dir = tmp_path / "output"
+    autograder_dir = tmp_path / "autograder"
+    submission_dir = input_dir / "submission_1"
+
+    submission_dir.mkdir(parents=True)
+    output_dir.mkdir()
+    (autograder_dir / "src").mkdir(parents=True)
+
+    (submission_dir / "CompletedList.java").write_text("uses DoubleLinearNode")
+    (submission_dir / "DoubleLinearNode.java").write_text("the student's node")
+    (submission_dir / "Notes.txt").write_text("not part of the project")
+
+    seen: dict[str, str] = {}
+    mock_run.side_effect = _maven_that_notes_the_project_files(seen)
+
+    grade_one_submission(
+        "submission_1",
+        OPTIONAL_FILE_CONFIG,
+        Language.JAVA,
+        str(autograder_dir),
+        str(input_dir),
+        str(output_dir),
+    )
+
+    assert seen == {
+        "CompletedList.java": "uses DoubleLinearNode",
+        "DoubleLinearNode.java": "the student's node",
+    }
+
+
+@patch("GAVEL.infra.autograders.parallel_autograder_client.subprocess.run")
+def test_java_folder_submission_without_optional_file_keeps_autograders_copy(mock_run, tmp_path):
+
+    input_dir = tmp_path / "input"
+    output_dir = tmp_path / "output"
+    autograder_dir = tmp_path / "autograder"
+    submission_dir = input_dir / "submission_1"
+
+    submission_dir.mkdir(parents=True)
+    output_dir.mkdir()
+    (autograder_dir / "src").mkdir(parents=True)
+
+    (autograder_dir / "src" / "DoubleLinearNode.java").write_text("the autograder's node")
+    (submission_dir / "CompletedList.java").write_text("uses DoubleLinearNode")
+
+    seen: dict[str, str] = {}
+    mock_run.side_effect = _maven_that_notes_the_project_files(seen)
+
+    grade_one_submission(
+        "submission_1",
+        OPTIONAL_FILE_CONFIG,
+        Language.JAVA,
+        str(autograder_dir),
+        str(input_dir),
+        str(output_dir),
+    )
+
+    assert seen == {
+        "CompletedList.java": "uses DoubleLinearNode",
+        "DoubleLinearNode.java": "the autograder's node",
+    }
+
+
+@patch("GAVEL.infra.autograders.parallel_autograder_client.subprocess.run")
+def test_java_zip_submission_extracts_optional_files(mock_run, tmp_path):
+
+    input_dir = tmp_path / "input"
+    output_dir = tmp_path / "output"
+    autograder_dir = tmp_path / "autograder"
+
+    input_dir.mkdir()
+    output_dir.mkdir()
+    (autograder_dir / "src").mkdir(parents=True)
+
+    with zipfile.ZipFile(input_dir / "submission_1.zip", "w") as archive:
+        archive.writestr("CompletedList.java", "uses DoubleLinearNode")
+        archive.writestr("DoubleLinearNode.java", "the student's node")
+        archive.writestr("Notes.txt", "not part of the project")
+
+    seen: dict[str, str] = {}
+    mock_run.side_effect = _maven_that_notes_the_project_files(seen)
+
+    grade_one_submission(
+        "submission_1.zip",
+        OPTIONAL_FILE_CONFIG,
+        Language.JAVA,
+        str(autograder_dir),
+        str(input_dir),
+        str(output_dir),
+    )
+
+    assert seen == {
+        "CompletedList.java": "uses DoubleLinearNode",
+        "DoubleLinearNode.java": "the student's node",
+    }
