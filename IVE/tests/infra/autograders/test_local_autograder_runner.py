@@ -10,6 +10,7 @@ from GAVEL.app.dtos.autograder_run import AutograderRunOutcome, AutograderRunSta
 from GAVEL.infra.autograders.local_autograder_runner import LocalAutograderRunner
 from GAVEL.infra.autograders.parallel_autograder_client import (
     AutograderRunFailed,
+    Language,
     grade_one_submission,
 )
 
@@ -188,3 +189,27 @@ def test_the_client_raises_with_the_output_when_the_autograder_fails(submission,
     assert caught.value.returncode == 3
     assert "compiling..." in caught.value.stdout
     assert "boom" in caught.value.stderr
+
+
+def test_the_autograder_decides_the_language_not_the_submission(runner, tmp_path, monkeypatch):
+    autograder = tmp_path / "c_autograder"
+    autograder.mkdir()
+    (autograder / "config.json").write_text(
+        json.dumps({"required_files": ["CompletedScheduler.c"]}), encoding="utf-8"
+    )
+    folder = tmp_path / "anon_2210"
+    folder.mkdir()
+    (folder / "CompletedList.java").write_text("class CompletedList {}", encoding="utf-8")
+    languages = []
+
+    def grade(filename, config, lang, *args, **kwargs):
+        languages.append(lang)
+        raise AutograderRunFailed("stopped by the test")
+
+    monkeypatch.setattr(
+        "GAVEL.infra.autograders.local_autograder_runner.grade_one_submission", grade
+    )
+
+    runner.run(folder, autograder, timeout_seconds=60)
+
+    assert languages == [Language.C]

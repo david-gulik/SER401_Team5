@@ -8,6 +8,7 @@ import pytest
 from GAVEL.infra.autograders.parallel_autograder_client import (
     AutograderRunFailed,
     Language,
+    _autograder_language,
     _detect_language,
     _remove_worker,
     autograde_submissions_folder,
@@ -507,3 +508,57 @@ def test_java_zip_submission_extracts_optional_files(mock_run, tmp_path):
         "CompletedList.java": "uses DoubleLinearNode",
         "DoubleLinearNode.java": "the student's node",
     }
+
+
+def test_autograder_language_comes_from_its_required_files():
+
+    assert _autograder_language({"files_required": ["CompletedList.java"]}) is Language.JAVA
+    assert _autograder_language({"required_files": ["CompletedScheduler.c"]}) is Language.C
+    assert _autograder_language({"files_required": ["answer.txt"]}) is None
+    assert _autograder_language({}) is None
+
+
+@patch("GAVEL.infra.autograders.parallel_autograder_client.grade_one_submission")
+@patch("GAVEL.infra.autograders.parallel_autograder_client.ProcessPoolExecutor")
+def test_java_files_handed_in_to_a_c_autograder_are_graded_as_c(
+    mock_pool,
+    mock_grade,
+    tmp_path,
+):
+
+    input_dir = tmp_path / "input"
+    output_dir = tmp_path / "output"
+    autograder_dir = tmp_path / "autograder"
+
+    (input_dir / "student1").mkdir(parents=True)
+    output_dir.mkdir()
+    autograder_dir.mkdir()
+
+    (input_dir / "student1" / "CompletedList.java").write_text("class CompletedList {}")
+
+    with open(autograder_dir / "config.json", "w", encoding="utf-8") as f:
+        json.dump({"required_files": ["CompletedScheduler.c"]}, f)
+
+    future = type(
+        "Future",
+        (),
+        {"result": lambda self: "done"},
+    )()
+
+    pool = mock_pool.return_value.__enter__.return_value
+
+    pool.submit.return_value = future
+
+    with patch(
+        "GAVEL.infra.autograders.parallel_autograder_client.as_completed",
+        return_value=[future],
+    ):
+        autograde_submissions_folder(
+            input_dir,
+            output_dir,
+            autograder_dir,
+        )
+
+    language = pool.submit.call_args.args[3]
+
+    assert language is Language.C
