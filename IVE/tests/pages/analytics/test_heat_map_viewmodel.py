@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from GAVEL.app.dtos.disagreement_category import DisagreementCategory
-from GAVEL.app.usecases.aggregate_disagreement_counts import HeatMapCell
+from GAVEL.app.usecases.aggregate_disagreement_counts import CriterionScorePair, HeatMapCell
 from GAVEL.pages.analytics.heat_map_viewmodel import HeatMapViewModel
 
 
@@ -33,9 +33,11 @@ def test_load_aggregates_the_report_s_rows(tmp_path: Path) -> None:
 
     data = HeatMapViewModel().load(path)
 
+    stricter = CriterionScorePair("main menu", human_points=1.0, proxy_points=2.0)
+    exact = CriterionScorePair("main menu", human_points=2.0, proxy_points=2.0)
     assert data.cells == (
-        HeatMapCell("main menu", DisagreementCategory.STRICTER, 1),
-        HeatMapCell("main menu", DisagreementCategory.EXACT, 1),
+        HeatMapCell("main menu", DisagreementCategory.STRICTER, 1, (stricter,)),
+        HeatMapCell("main menu", DisagreementCategory.EXACT, 1, (exact,)),
     )
 
 
