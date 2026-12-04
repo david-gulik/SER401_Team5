@@ -20,6 +20,7 @@ from GAVEL.app.dtos.gradescope import GradescopeTestScore
 from GAVEL.app.ports.autograder_runner import AutograderRunner
 from GAVEL.infra.autograders.parallel_autograder_client import (
     AutograderRunFailed,
+    _autograder_language,
     _detect_language,
     _remove_worker,
     grade_one_submission,
@@ -56,7 +57,7 @@ class LocalAutograderRunner(AutograderRunner):
                 grade_one_submission(
                     submission_dir.name,
                     config,
-                    _detect_language(submission_dir),
+                    _autograder_language(config) or _detect_language(submission_dir),
                     str(autograder_dir),
                     str(submission_dir.parent),
                     str(output_dir),
